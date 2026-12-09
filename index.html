@@ -31,6 +31,7 @@ const VIEW_H = 12 * TILE; // wysokość okna w pikselach
 //                           K  blat kuchenny  L  lodówka     E  ekspres do kawy
 //                           M  mikrofala z rybą (śmierdzi!)
 //                           N  Lucynka z HR
+//                           S  ktoś na sedesie (z telefonem)
 //                           k  ściana kabiny  W  sedes       U  umywalka
 const MAP = [
   '########################################',
@@ -61,7 +62,7 @@ const MAP = [
   '#K....hTTh...hTTh....#....k+kk+kk+kk+kk#',
   '#K...................#U...k..k..k..k..k#',
   '#K...................#....k..k..k..k..k#',
-  '#LLKKKEKKEKMKK.......#U...kW.kW.kW.kW.k#',
+  '#LLKKKEKKEKMKK.......#U...kS.kS.kS.kW.k#',
   '########################################',
 ];
 const MAP_W = MAP[0].length; // 40
@@ -364,6 +365,7 @@ function update(dt) {
   updateCoffee(dt);
   updatePhones(dt);
   updateQuest(dt);
+  updateSitters(dt);
 }
 
 // ===== WROGOWIE =====
@@ -1485,6 +1487,65 @@ function drawVictoryScreen() {
   }
 }
 
+// ===== POSIEDZENIE W TOALECIE =====
+// Wspólna góra sprite'a; dwie klatki różnią się ekranem telefonu i kciukiem
+const SITTER_TOP = [
+  '.....000000.....',
+  '....01111110....',
+  '....03333330....',
+  '....03033030....',
+  '....03333330....',
+  '..000033330000..',
+  '..022200002220..',
+  '..022000000220..', // telefon
+];
+const SITTER_BOTTOM = [
+  '...0000000000...',
+  '..011110011110..', // kolana
+  '...0110330110...', // sedes
+  '...0110330110...',
+  '..000000000000..',
+];
+const SITTER_SPRITES = [
+  SITTER_TOP.concat(['..022031130220..', '..033033030330..', '..003031130300..'], SITTER_BOTTOM),
+  SITTER_TOP.concat(['..022033330220..', '..033031130330..', '..003033030300..'], SITTER_BOTTOM),
+];
+const SITTER_TEXTS = ['PRRRRR', 'PYSZNA KANTYNA', 'PASZTETOWA CHYBA JEDNAK BYŁA PO TERMINIE'];
+
+// Każde 'S' na mapie to jedna osoba z własnym, niezależnym zegarem
+const SITTERS = [];
+MAP.forEach((line, row) => [...line].forEach((ch, col) => {
+  if (ch === 'S') SITTERS.push({ x: col * TILE, y: row * TILE, talkIn: 2 + Math.random() * 8, text: '', textTime: 0 });
+}));
+
+function updateSitters(dt) {
+  for (const p of SITTERS) {
+    p.textTime = Math.max(0, p.textTime - dt);
+    p.talkIn -= dt;
+    if (p.talkIn <= 0) {
+      p.text = SITTER_TEXTS[Math.floor(Math.random() * SITTER_TEXTS.length)];
+      p.textTime = 2.5;
+      p.talkIn = 6 + Math.random() * 4; // następny raz za 6-10 s
+    }
+  }
+}
+
+function drawSitters(camX, camY) {
+  SITTERS.forEach((p, i) => {
+    const frame = Math.floor(performance.now() / 350 + i) % 2;
+    drawSprite(SITTER_SPRITES[frame], p.x - camX, p.y - camY);
+  });
+}
+
+function drawSitterBubbles(camX, camY) {
+  SITTERS.forEach((p, i) => {
+    const x = p.x - camX, y = p.y - camY;
+    const visible = x + TILE > 0 && x < VIEW_W && y + TILE > 0 && y < VIEW_H;
+    // Każda kabina ma dymek na innej wysokości, żeby się nie zasłaniały
+    if (visible && p.textTime > 0) drawBubble(p.text, x + 8, y - i * 15, true);
+  });
+}
+
 // ===== KAMERA + RYSOWANIE =====
 function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
 
@@ -1513,6 +1574,7 @@ function render() {
 
   drawStink(camX, camY);
   drawCoffee(camX, camY);
+  drawSitters(camX, camY);
   drawPhonesItem(camX, camY);
   drawLaptops(camX, camY);
 
@@ -1546,6 +1608,7 @@ function render() {
   drawQuest(camX, camY);
   drawBubbles(camX, camY);
   drawDoorBubble(camX, camY);
+  drawSitterBubbles(camX, camY);
   drawHud();
   drawWeaponHud();
   drawPhonesTimer();
