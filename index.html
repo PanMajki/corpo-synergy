@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<title>Legend of Majak</title>
+<style>
+  body { margin: 0; background: #0f380f; display: flex; justify-content: center; align-items: center; height: 100vh; }
+  /* Canvas ma rozmiar 256x192 (16x12 kafelków), a CSS powiększa go x3 bez rozmywania pikseli */
+  canvas { width: 768px; height: 576px; image-rendering: pixelated; }
+</style>
+</head>
+<body>
+<canvas id="game" width="256" height="192"></canvas>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+// Paleta Game Boya: od najciemniejszego (0) do najjaśniejszego (3)
+const PAL = ['#0f380f', '#306230', '#8bac0f', '#9bbc0f'];
+
+const TILE = 16;
+const VIEW_W = 16 * TILE; // szerokość okna w pikselach
+const VIEW_H = 12 * TILE; // wysokość okna w pikselach
+
+// ===== MAPA =====
+// Każdy znak to jeden kafelek:  . trawa   # ściana   ~ woda
+// Można ją dowolnie edytować ręcznie (wszystkie wiersze muszą mieć tę samą długość).
+const MAP = [
+  '########################################',
+  '#......................................#',
+  '#......................................#',
+  '#...####.................~~~~~.........#',
+  '#...#..#................~~~~~~~........#',
+  '#...#..#...............~~~~~~~~~.......#',
+  '#...##.#................~~~~~~~........#',
+  '#........................~~~~~.........#',
+  '#......................................#',
+  '#..........#########...................#',
+  '#..........#.......#...........###.....#',
+  '#..........#.......#...........#.......#',
+  '#..........#.......#...........#.......#',
+  '#..........####.####...................#',
+  '#......................................#',
+  '#~~~~~~~~~~~~~~~..~~~~~~~~~~~~~~~~~~~~~#',
+  '#......................................#',
+  '#......................................#',
+  '#....###....................~~~........#',
+  '#....#........##########....~~~~.......#',
+  '#....#..................#....~~........#',
+  '#...........~~~.........#..............#',
+  '#..........~~~~~........#..............#',
+  '#...........~~~.........#####..........#',
+  '#......................................#',
+  '#.....#.....#.....#.....#.....#........#',
+  '#......................................#',
+  '#......................................#',
+  '#......................................#',
+  '########################################',
+];
+const MAP_W = MAP[0].length; // 40
+const MAP_H = MAP.length;    // 30
+
+// Kafelki, przez które nie da się przejść
+const SOLID = { '#': true, '~': true };
+
+function tileAt(col, row) {
+  if (col < 0 || row < 0 || col >= MAP_W || row >= MAP_H) return '#'; // poza mapą = ściana
+  return MAP[row][col];
+}
+
+// ===== RYSOWANIE KAFELKÓW (pixel art kodem) =====
+function drawTile(ch, x, y) {
+  if (ch === '#') {
+    // Ściana: cegły
+    ctx.fillStyle = PAL[1];
+    ctx.fillRect(x, y, TILE, TILE);
+    ctx.fillStyle = PAL[0];
+    ctx.fillRect(x, y, TILE, 1);
+    ctx.fillRect(x, y + 8, TILE, 1);
+    ctx.fillRect(x, y, 1, 8);
+    ctx.fillRect(x + 8, y + 8, 1, 8);
+  } else if (ch === '~') {
+    // Woda: fale
+    ctx.fillStyle = PAL[2];
+    ctx.fillRect(x, y, TILE, TILE);
+    ctx.fillStyle = PAL[1];
+    ctx.fillRect(x + 2, y + 4, 5, 1);
+    ctx.fillRect(x + 9, y + 10, 5, 1);
+  } else {
+    // Trawa: jasne tło z kilkoma źdźbłami
+    ctx.fillStyle = PAL[3];
+    ctx.fillRect(x, y, TILE, TILE);
+    ctx.fillStyle = PAL[2];
+    ctx.fillRect(x + 3, y + 4, 1, 2);
+    ctx.fillRect(x + 11, y + 9, 1, 2);
+    ctx.fillRect(x + 6, y + 12, 1, 2);
+  }
+}
+
+// ===== GRACZ =====
+// Sprite 16x16: cyfry to indeksy palety, kropka = przezroczyste
+const PLAYER_SPRITE = [
+  '.....000000.....',
+  '....01111110....',
+  '...0111111110...',
+  '...0122222210...',
+  '...0120220210...',
+  '...0122222210...',
+  '....01222210....',
+  '.....000000.....',
+  '....01111110....',
+  '...0211111120...',
+  '...0211111120...',
+  '...0011111100...',
+  '....01111110....',
+  '....01100110....',
+  '....01100110....',
+  '...000....000...',
+];
+
+function drawSprite(sprite, x, y) {
+  for (let r = 0; r < sprite.length; r++) {
+    for (let c = 0; c < sprite[r].length; c++) {
+      const p = sprite[r][c];
+      if (p === '.') continue;
+      ctx.fillStyle = PAL[p];
+      ctx.fillRect(x + c, y + r, 1, 1);
+    }
+  }
+}
+
+const player = {
+  x: 2 * TILE, // pozycja w pikselach (lewy górny róg sprite'a)
+  y: 2 * TILE,
+  speed: 80,   // piksele na sekundę
+};
+
+// Hitbox gracza jest mniejszy niż sprite, żeby łatwiej mieścił się w przejściach
+const HITBOX = { x: 3, y: 4, w: 10, h: 12 };
+
+// ===== KOLIZJE =====
+// Sprawdza, czy gracz stojący w (x, y) nachodziłby na jakiś twardy kafelek
+function isBlocked(x, y) {
+  const left   = Math.floor((x + HITBOX.x) / TILE);
+  const right  = Math.floor((x + HITBOX.x + HITBOX.w - 1) / TILE);
+  const top    = Math.floor((y + HITBOX.y) / TILE);
+  const bottom = Math.floor((y + HITBOX.y + HITBOX.h - 1) / TILE);
+  for (let row = top; row <= bottom; row++) {
+    for (let col = left; col <= right; col++) {
+      if (SOLID[tileAt(col, row)]) return true;
+    }
+  }
+  return false;
+}
+
+// ===== STEROWANIE =====
+const keys = {};
+window.addEventListener('keydown', e => {
+  keys[e.key.toLowerCase()] = true;
+  if (e.key.startsWith('Arrow')) e.preventDefault(); // strzałki nie przewijają strony
+});
+window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+
+function update(dt) {
+  let dx = 0, dy = 0;
+  if (keys['arrowleft']  || keys['a']) dx -= 1;
+  if (keys['arrowright'] || keys['d']) dx += 1;
+  if (keys['arrowup']    || keys['w']) dy -= 1;
+  if (keys['arrowdown']  || keys['s']) dy += 1;
+  if (dx && dy) { dx *= Math.SQRT1_2; dy *= Math.SQRT1_2; } // po skosie nie szybciej
+
+  // Ruch osobno w poziomie i w pionie: dzięki temu gracz "ślizga się" wzdłuż ścian
+  const nx = player.x + dx * player.speed * dt;
+  if (!isBlocked(nx, player.y)) player.x = nx;
+  const ny = player.y + dy * player.speed * dt;
+  if (!isBlocked(player.x, ny)) player.y = ny;
+}
+
+// ===== KAMERA + RYSOWANIE =====
+function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+
+function render() {
+  // Kamera centruje gracza, ale nie wychodzi poza krawędzie mapy
+  const camX = Math.round(clamp(player.x + TILE / 2 - VIEW_W / 2, 0, MAP_W * TILE - VIEW_W));
+  const camY = Math.round(clamp(player.y + TILE / 2 - VIEW_H / 2, 0, MAP_H * TILE - VIEW_H));
+
+  // Rysujemy tylko kafelki widoczne w oknie (+1 na częściowo widoczne)
+  const startCol = Math.floor(camX / TILE);
+  const startRow = Math.floor(camY / TILE);
+  for (let row = startRow; row <= startRow + VIEW_H / TILE; row++) {
+    for (let col = startCol; col <= startCol + VIEW_W / TILE; col++) {
+      if (row >= MAP_H || col >= MAP_W) continue;
+      drawTile(MAP[row][col], col * TILE - camX, row * TILE - camY);
+    }
+  }
+
+  drawSprite(PLAYER_SPRITE, Math.round(player.x) - camX, Math.round(player.y) - camY);
+}
+
+// ===== PĘTLA GRY =====
+// requestAnimationFrame wywołuje loop ~60 razy na sekundę; dt to czas od poprzedniej klatki
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min((now - last) / 1000, 0.05); // limit, gdy karta była w tle
+  last = now;
+  update(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
