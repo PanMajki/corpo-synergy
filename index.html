@@ -22,46 +22,51 @@ const TILE = 16;
 const VIEW_W = 16 * TILE; // szerokość okna w pikselach
 const VIEW_H = 12 * TILE; // wysokość okna w pikselach
 
-// ===== MAPA =====
-// Każdy znak to jeden kafelek:  . trawa   # ściana   ~ woda
-// Można ją dowolnie edytować ręcznie (wszystkie wiersze muszą mieć tę samą długość).
+// ===== MAPA: BIURO =====
+// Każdy znak to jeden kafelek (wszystkie wiersze muszą mieć tę samą długość).
+// Przejść można tylko po:   .  wykładzina     +  drzwi / przejście
+// Przeszkody:               #  ściana         c  ścianka cubicle'a
+//                           D  biurko z monitorem
+//                           T  stół           h  krzesło
+//                           K  blat kuchenny  L  lodówka     E  ekspres do kawy
+//                           k  ściana kabiny  W  sedes       U  umywalka
 const MAP = [
   '########################################',
+  '#......#......#......#.................#',
+  '#..DD..#..DD..#..DD..#.....h.h.h.h.....#',
+  '#..h...#..h...#..h...#....TTTTTTTTT....#',
+  '#......#......#......#...hTTTTTTTTTh...#',
+  '#......#......#......#....TTTTTTTTT....#',
+  '#......#......#......#.....h.h.h.h.....#',
+  '#......#......#......#.................#',
+  '#......#......#......#.................#',
+  '###++#####++#####++#####++#########++###',
   '#......................................#',
+  '#..cccccccccccccccc...cccccccccccccccc.#',
+  '#..cD.cD.cD.cD.cD.c...cD.cD.cD.cD.cD.c.#',
+  '#..ch.ch.ch.ch.ch.c...ch.ch.ch.ch.ch.c.#',
   '#......................................#',
-  '#...####.................~~~~~.........#',
-  '#...#..#................~~~~~~~........#',
-  '#...#..#...............~~~~~~~~~.......#',
-  '#...##.#................~~~~~~~........#',
-  '#........................~~~~~.........#',
-  '#......................................#',
-  '#..........#########...................#',
-  '#..........#.......#...........###.....#',
-  '#..........#.......#...........#.......#',
-  '#..........#.......#...........#.......#',
-  '#..........####.####...................#',
-  '#......................................#',
-  '#~~~~~~~~~~~~~~~..~~~~~~~~~~~~~~~~~~~~~#',
-  '#......................................#',
-  '#......................................#',
-  '#....###....................~~~........#',
-  '#....#........##########....~~~~.......#',
-  '#....#..................#....~~........#',
-  '#...........~~~.........#..............#',
-  '#..........~~~~~........#..............#',
-  '#...........~~~.........#####..........#',
-  '#......................................#',
-  '#.....#.....#.....#.....#.....#........#',
+  '#..cccccccccccccccc...cccccccccccccccc.#',
+  '#..cD.cD.cD.cD.cD.c...cD.cD.cD.cD.cD.c.#',
+  '#..ch.ch.ch.ch.ch.c...ch.ch.ch.ch.ch.c.#',
   '#......................................#',
   '#......................................#',
   '#......................................#',
+  '#########+++######++###++###############',
+  '#....................#.................#',
+  '#....................#.................#',
+  '#K....hTTh...hTTh....#U................#',
+  '#K....hTTh...hTTh....#....k+kk+kk+kk+kk#',
+  '#K...................#U...k..k..k..k..k#',
+  '#K...................#....k..k..k..k..k#',
+  '#LLKKKEKKEKKKK.......#U...kW.kW.kW.kW.k#',
   '########################################',
 ];
 const MAP_W = MAP[0].length; // 40
 const MAP_H = MAP.length;    // 30
 
-// Kafelki, przez które nie da się przejść
-const SOLID = { '#': true, '~': true };
+// Kafelki, po których da się chodzić; cała reszta to przeszkody
+const WALKABLE = { '.': true, '+': true };
 
 function tileAt(col, row) {
   if (col < 0 || row < 0 || col >= MAP_W || row >= MAP_H) return '#'; // poza mapą = ściana
@@ -70,30 +75,65 @@ function tileAt(col, row) {
 
 // ===== RYSOWANIE KAFELKÓW (pixel art kodem) =====
 function drawTile(ch, x, y) {
-  if (ch === '#') {
-    // Ściana: cegły
-    ctx.fillStyle = PAL[1];
-    ctx.fillRect(x, y, TILE, TILE);
-    ctx.fillStyle = PAL[0];
-    ctx.fillRect(x, y, TILE, 1);
-    ctx.fillRect(x, y + 8, TILE, 1);
-    ctx.fillRect(x, y, 1, 8);
-    ctx.fillRect(x + 8, y + 8, 1, 8);
-  } else if (ch === '~') {
-    // Woda: fale
-    ctx.fillStyle = PAL[2];
-    ctx.fillRect(x, y, TILE, TILE);
-    ctx.fillStyle = PAL[1];
-    ctx.fillRect(x + 2, y + 4, 5, 1);
-    ctx.fillRect(x + 9, y + 10, 5, 1);
-  } else {
-    // Trawa: jasne tło z kilkoma źdźbłami
-    ctx.fillStyle = PAL[3];
-    ctx.fillRect(x, y, TILE, TILE);
-    ctx.fillStyle = PAL[2];
-    ctx.fillRect(x + 3, y + 4, 1, 2);
-    ctx.fillRect(x + 11, y + 9, 1, 2);
-    ctx.fillRect(x + 6, y + 12, 1, 2);
+  // Prostokąt w kolorze z palety, współrzędne względem kafelka
+  const box = (color, dx, dy, w, h) => {
+    ctx.fillStyle = PAL[color];
+    ctx.fillRect(x + dx, y + dy, w, h);
+  };
+  // Najpierw wykładzina, meble rysujemy na niej
+  box(3, 0, 0, 16, 16);
+  box(2, 3, 3, 1, 1); box(2, 11, 7, 1, 1); box(2, 6, 12, 1, 1);
+
+  if (ch === '#') {        // ściana
+    box(1, 0, 0, 16, 16);
+    box(0, 0, 0, 16, 2); box(0, 0, 14, 16, 2);
+  } else if (ch === '+') { // drzwi: próg w paski
+    box(2, 0, 0, 16, 16);
+    for (let i = 1; i < 16; i += 4) box(1, i, 0, 1, 16);
+  } else if (ch === 'c') { // ścianka cubicle'a
+    box(0, 1, 1, 14, 14);
+    box(2, 2, 2, 12, 12);
+    box(1, 2, 7, 12, 2);
+  } else if (ch === 'D') { // biurko z monitorem
+    box(0, 0, 8, 16, 7); box(2, 1, 9, 14, 5);
+    box(0, 3, 0, 10, 8); box(1, 4, 1, 8, 6); box(3, 5, 2, 3, 1); // monitor
+    box(0, 7, 8, 2, 2);                                          // nóżka
+    box(0, 4, 11, 8, 2);                                         // klawiatura
+  } else if (ch === 'T') { // blat stołu
+    box(1, 0, 0, 16, 16);
+    box(2, 1, 1, 14, 14);
+    box(3, 4, 4, 5, 6); // kartka
+  } else if (ch === 'h') { // krzesło
+    box(0, 3, 2, 10, 4); box(1, 4, 3, 8, 2);   // oparcie
+    box(0, 3, 7, 10, 6); box(1, 4, 8, 8, 4);   // siedzisko
+    box(0, 4, 13, 2, 2); box(0, 10, 13, 2, 2); // nogi
+  } else if (ch === 'K') { // blat kuchenny
+    box(0, 0, 0, 16, 16);
+    box(2, 0, 1, 16, 6);
+    box(1, 1, 8, 14, 7);
+    box(3, 6, 10, 4, 1); // uchwyt
+  } else if (ch === 'L') { // lodówka
+    box(0, 1, 0, 14, 16); box(3, 2, 1, 12, 14);
+    box(0, 2, 6, 12, 1);
+    box(0, 11, 3, 2, 2); box(0, 11, 8, 2, 4); // uchwyty
+  } else if (ch === 'E') { // ekspres do kawy na blacie
+    box(1, 0, 0, 16, 16);
+    box(0, 3, 1, 10, 14);
+    box(3, 5, 3, 2, 2); box(2, 9, 3, 2, 2);     // przyciski
+    box(2, 5, 7, 6, 6);                         // wnęka
+    box(3, 6, 9, 4, 4); box(0, 7, 10, 2, 1);    // kubek
+  } else if (ch === 'k') { // ściana kabiny
+    box(0, 0, 0, 16, 16);
+    box(2, 2, 1, 12, 14);
+    box(0, 11, 7, 2, 2); // zamek
+  } else if (ch === 'W') { // sedes
+    box(0, 3, 0, 10, 6); box(3, 4, 1, 8, 4);                          // spłuczka
+    box(0, 3, 6, 10, 7); box(0, 4, 13, 8, 2); box(3, 4, 7, 8, 5);     // muszla
+    box(1, 6, 8, 4, 3);                                               // woda
+  } else if (ch === 'U') { // umywalka
+    box(0, 1, 4, 14, 10); box(3, 2, 5, 12, 8);
+    box(2, 4, 7, 8, 5);
+    box(0, 7, 2, 2, 5); // kran
   }
 }
 
@@ -198,8 +238,8 @@ function drawSprite(sprite, x, y, flip = false) {
 }
 
 const player = {
-  x: 2 * TILE, // pozycja w pikselach (lewy górny róg sprite'a)
-  y: 2 * TILE,
+  x: 20 * TILE, // pozycja w pikselach (lewy górny róg sprite'a)
+  y: 19 * TILE,
   speed: 80,   // piksele na sekundę
   dir: 'down', // ostatni kierunek ruchu
   walkTime: 0, // ile sekund trwa chód (do animacji); 0 = stoi
@@ -213,15 +253,15 @@ const player = {
 const HITBOX = { x: 3, y: 4, w: 10, h: 12 };
 
 // ===== KOLIZJE =====
-// Sprawdza, czy gracz stojący w (x, y) nachodziłby na jakiś twardy kafelek
-function isBlocked(x, y) {
-  const left   = Math.floor((x + HITBOX.x) / TILE);
-  const right  = Math.floor((x + HITBOX.x + HITBOX.w - 1) / TILE);
-  const top    = Math.floor((y + HITBOX.y) / TILE);
-  const bottom = Math.floor((y + HITBOX.y + HITBOX.h - 1) / TILE);
+// Sprawdza, czy postać stojąca w (x, y) nachodziłaby na przeszkodę
+function isBlocked(x, y, box = HITBOX) {
+  const left   = Math.floor((x + box.x) / TILE);
+  const right  = Math.floor((x + box.x + box.w - 1) / TILE);
+  const top    = Math.floor((y + box.y) / TILE);
+  const bottom = Math.floor((y + box.y + box.h - 1) / TILE);
   for (let row = top; row <= bottom; row++) {
     for (let col = left; col <= right; col++) {
-      if (SOLID[tileAt(col, row)]) return true;
+      if (!WALKABLE[tileAt(col, row)]) return true;
     }
   }
   return false;
@@ -303,7 +343,92 @@ const ENEMY_BODY = [
 const ENEMY_SPRITES = [ENEMY_BODY.concat(LEGS_FRONT[1]), ENEMY_BODY.concat(LEGS_FRONT[2])];
 
 // Pozycje startowe w kafelkach [kolumna, wiersz]
-const ENEMY_START = [[14, 2], [17, 7], [8, 11], [27, 13]];
+// ===== BOSS: korpo-szef (32x32, jasny garnitur) =====
+const BOSS_BODY = [
+  '................................',
+  '..........000000000000..........',
+  '........0033333333333300........',
+  '.......033333333333333330.......',
+  '......03333333333333333330......',
+  '.....0033333333333333333300.....',
+  '.....0133333333333333333310.....',
+  '.....0133000033333300003310.....',
+  '.....0133300333333330033310.....',
+  '......03333333333333333330......',
+  '......03333333333333333330......',
+  '......03333000000000033330......',
+  '.......033333333333333330.......',
+  '........0033333333333300........',
+  '.....0002200333333330022000.....',
+  '...00222222033000033022222200...',
+  '..0222222222033003302222222220..',
+  '.022222222222030030222222222220.',
+  '.022022222222030030222222220220.',
+  '.022022222222200002222222220220.',
+  '.022022222222222222222222220220.',
+  '.022022222222222222222222220220.',
+  '.033022222222222222222222220330.',
+  '.033022222222222222222222220330.',
+  '..0002222222222222222222222000..',
+  '....000000000000000000000000....',
+];
+const BOSS_SPRITES = [
+  BOSS_BODY.concat([
+  '....011111111111111111111110....',
+  '....011111111111111111111110....',
+  '...011111110........01111110....',
+  '...000000000........01111110....',
+  '....................011111110...',
+  '....................000000000...',
+  ]),
+  BOSS_BODY.concat([
+  '....011111111111111111111110....',
+  '....011111111111111111111110....',
+  '....01111110........011111110...',
+  '....01111110........000000000...',
+  '...011111110....................',
+  '...000000000....................',
+  ]),
+];
+const BOSS_HP = 10; // 5 razy więcej niż zwykły wróg
+const BOSS_TEXTS = ['MUSIMY ZOPTYMALIZOWAĆ ZESPÓŁ', 'POTRZEBUJĘ PREZENTACJĘ NA DZIŚ', 'STEERCO PYTA O STATUS'];
+
+function makeBoss() {
+  return {
+    isBoss: true,
+    x: 36 * TILE, // sala konferencyjna, na prawo od stołu
+    y: 6 * TILE,
+    size: 32,
+    box: { x: 5, y: 16, w: 22, h: 16 }, // hitbox na dolnej połowie, żeby przeszedł pod stołem
+    speed: 22,
+    hp: BOSS_HP,
+    hurt: 0,
+    active: false,  // rusza dopiero, gdy gracz wejdzie do sali
+    talkIn: 0,      // za ile sekund powie coś nowego
+    text: '',
+    textTime: 0,    // jak długo jeszcze widać dymek
+  };
+}
+
+// Czy gracz jest w sali konferencyjnej (kolumny 22-38, wiersze 1-8)
+function inMeetingRoom() {
+  const col = (player.x + 8) / TILE, row = (player.y + 10) / TILE;
+  return col >= 22 && col < 39 && row >= 1 && row < 9;
+}
+
+function updateBoss(boss, dt) {
+  if (!boss.active && inMeetingRoom()) boss.active = true;
+  if (!boss.active) return;
+  boss.textTime -= dt;
+  boss.talkIn -= dt;
+  if (boss.talkIn <= 0) {
+    boss.text = BOSS_TEXTS[Math.floor(Math.random() * BOSS_TEXTS.length)];
+    boss.textTime = 2.5;
+    boss.talkIn = 4 + Math.random(); // co 4-5 sekund
+  }
+}
+
+const ENEMY_START = [[2, 14], [37, 10], [30, 7], [4, 23]];
 
 function makeEnemy(col, row) {
   return {
@@ -314,12 +439,12 @@ function makeEnemy(col, row) {
     hurt: 0,    // czas ogłuszenia po trafieniu (s)
   };
 }
-const enemies = ENEMY_START.map(([col, row]) => makeEnemy(col, row));
+const enemies = ENEMY_START.map(([col, row]) => makeEnemy(col, row)).concat(makeBoss());
 
-// Przesuwa postać, o ile nie wejdzie w ścianę lub wodę (osobno X i Y)
+// Przesuwa postać, o ile nie wejdzie w przeszkodę (osobno X i Y)
 function tryMove(obj, mx, my) {
-  if (!isBlocked(obj.x + mx, obj.y)) obj.x += mx;
-  if (!isBlocked(obj.x, obj.y + my)) obj.y += my;
+  if (!isBlocked(obj.x + mx, obj.y, obj.box)) obj.x += mx;
+  if (!isBlocked(obj.x, obj.y + my, obj.box)) obj.y += my;
 }
 
 // ===== WALKA =====
@@ -332,7 +457,8 @@ function overlaps(a, b) {
 
 // Prostokąt ciała postaci (gracza lub wroga)
 function bodyBox(obj) {
-  return { x: obj.x + HITBOX.x, y: obj.y + HITBOX.y, w: HITBOX.w, h: HITBOX.h };
+  const b = obj.box || HITBOX;
+  return { x: obj.x + b.x, y: obj.y + b.y, w: b.w, h: b.h };
 }
 
 // Obszar rażony kijem: przed graczem, w stronę, w którą patrzy
@@ -370,17 +496,22 @@ function updateCombat(dt) {
   // Usuwamy pokonanych wrogów
   for (let i = enemies.length - 1; i >= 0; i--) {
     if (enemies[i].hp <= 0) {
+      if (!enemies[i].isBoss) respawns.push(RESPAWN_TIME); // za chwilę pojawi się nowy (boss nie wraca)
       enemies.splice(i, 1);
       kills += 1;
-      respawns.push(RESPAWN_TIME); // za chwilę pojawi się nowy
     }
   }
 
   for (const e of enemies) {
+    if (e.isBoss) {
+      updateBoss(e, dt);
+      if (!e.active) continue; // czeka w sali
+    }
     if (e.hurt > 0) { e.hurt = Math.max(0, e.hurt - dt); continue; } // ogłuszony stoi
 
     // Wróg idzie prosto w stronę gracza
-    const dx = player.x - e.x, dy = player.y - e.y;
+    const size = e.size || TILE; // porównujemy środki i stopy, bo boss jest większy
+    const dx = player.x + 8 - (e.x + size / 2), dy = player.y + TILE - (e.y + size);
     const dist = Math.hypot(dx, dy);
     if (dist > 1) tryMove(e, dx / dist * e.speed * dt, dy / dist * e.speed * dt);
 
@@ -414,7 +545,7 @@ const SPAWN_DIST = 10 * TILE; // minimalna odległość od gracza
 let kills = 0;
 let respawns = [];            // odliczania do kolejnych wrogów
 
-// Losuje wolny kafelek trawy z dala od gracza
+// Losuje wolny kafelek wykładziny z dala od gracza
 function spawnEnemy() {
   const free = [];
   for (let row = 0; row < MAP_H; row++) {
@@ -440,6 +571,7 @@ function restart() {
   Object.assign(player, PLAYER_START, { hitThisSwing: new Set() });
   enemies.length = 0;
   ENEMY_START.forEach(([col, row]) => enemies.push(makeEnemy(col, row)));
+  enemies.push(makeBoss());
   kills = 0;
   respawns = [];
 }
@@ -475,12 +607,21 @@ const FONT = {
   L: '100100100100111', S: '011100010001110', W: '101101111111101',
   Z: '111001010100111', '?': '110001010000010',
   'Ę': '111100110100111010', // szósty wiersz to ogonek
+  B: '110101110101110', D: '110101101101110', J: '001001001101010',
+  P: '110101110100100', U: '101101101101111', Y: '101101010010010',
+  'Ł': '100101110100111',
   ' ': '000000000000000',
 };
+
+const ACCENTED = { 'Ć': 'C', 'Ó': 'O', 'Ś': 'S' };
 
 function drawText(text, x, y, color, scale = 1) {
   ctx.fillStyle = color;
   [...text].forEach((ch, i) => {
+    if (ACCENTED[ch]) { // kreska nad literą, potem zwykła litera
+      ctx.fillRect(x + (i * 4 + 2) * scale, y - 2 * scale, scale, scale);
+      ch = ACCENTED[ch];
+    }
     for (let p = 0; p < FONT[ch].length; p++) {
       if (FONT[ch][p] !== '1') continue;
       ctx.fillRect(x + (i * 4 + p % 3) * scale, y + Math.floor(p / 3) * scale, scale, scale);
@@ -512,24 +653,40 @@ const BUBBLE_MS = 2000;
 function drawBubbles(camX, camY) {
   const now = performance.now();
   for (const e of enemies) {
+    if (e.isBoss) continue;
     const x = Math.round(e.x) - camX, y = Math.round(e.y) - camY;
     const gone = x + TILE <= 0 || x >= VIEW_W || y + TILE <= 0 || y >= VIEW_H;
     const inside = x + 8 >= 0 && x + 8 < VIEW_W && y + 8 >= 0 && y + 8 < VIEW_H;
     if (gone) { e.onScreen = false; e.bubbleUntil = 0; }
     else if (inside && !e.onScreen) { e.onScreen = true; e.bubbleUntil = now + BUBBLE_MS; }
-    if (!(now < e.bubbleUntil)) continue;
-
-    // Ramka nad głową, dosunięta tak, żeby nie wystawała poza ekran
-    const w = BUBBLE_TEXT.length * 4 + 5, h = 11;
-    const bx = clamp(x + 8 - Math.floor(w / 2), 0, VIEW_W - w);
-    const by = Math.max(0, y - h - 3);
-    ctx.fillStyle = PAL[0];
-    ctx.fillRect(bx, by, w, h);
-    ctx.fillRect(clamp(x + 7, 1, VIEW_W - 3), by + h, 2, 2); // "ogonek" dymka
-    ctx.fillStyle = PAL[3];
-    ctx.fillRect(bx + 1, by + 1, w - 2, h - 2);
-    drawText(BUBBLE_TEXT, bx + 3, by + 2, PAL[0]);
+    if (now < e.bubbleUntil) drawBubble(BUBBLE_TEXT, x + 8, y);
   }
+
+  const boss = enemies.find(e => e.isBoss);
+  if (!boss) return;
+  const x = Math.round(boss.x) - camX, y = Math.round(boss.y) - camY;
+  if (x + 32 <= 0 || x >= VIEW_W || y + 32 <= 0 || y >= VIEW_H) return; // poza ekranem
+  // Pasek HP nad głową
+  ctx.fillStyle = PAL[0];
+  ctx.fillRect(x + 2, y - 4, 28, 4);
+  ctx.fillStyle = PAL[3];
+  ctx.fillRect(x + 3, y - 3, 26, 2);
+  ctx.fillStyle = PAL[1];
+  ctx.fillRect(x + 3, y - 3, Math.ceil(26 * boss.hp / BOSS_HP), 2);
+  if (boss.textTime > 0) drawBubble(boss.text, x + 16, y - 5);
+}
+
+// Ramka z tekstem nad punktem (centerX, headY), dosunięta tak, żeby nie wystawała poza ekran
+function drawBubble(text, centerX, headY) {
+  const w = text.length * 4 + 5, h = 13;
+  const bx = clamp(centerX - Math.floor(w / 2), 0, VIEW_W - w);
+  const by = Math.max(0, headY - h - 3);
+  ctx.fillStyle = PAL[0];
+  ctx.fillRect(bx, by, w, h);
+  ctx.fillRect(clamp(centerX - 1, 1, VIEW_W - 3), by + h, 2, 2); // "ogonek" dymka
+  ctx.fillStyle = PAL[3];
+  ctx.fillRect(bx + 1, by + 1, w - 2, h - 2);
+  drawText(text, bx + 3, by + 4, PAL[0]);
 }
 
 function drawGameOver() {
@@ -567,7 +724,8 @@ function render() {
   for (const e of enemies) {
     if (e.hurt > 0 && Math.floor(e.hurt * 20) % 2) continue;
     const step = e.hurt > 0 ? 0 : Math.floor(performance.now() / 150) % 2;
-    drawSprite(ENEMY_SPRITES[step], Math.round(e.x) - camX, Math.round(e.y) - camY);
+    const frames = e.isBoss ? BOSS_SPRITES : ENEMY_SPRITES;
+    drawSprite(frames[step], Math.round(e.x) - camX, Math.round(e.y) - camY);
   }
 
   // Kij za postacią, gdy patrzy w górę; w pozostałych kierunkach przed nią

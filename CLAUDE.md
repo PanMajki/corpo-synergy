@@ -14,6 +14,7 @@ Prosta gra przygodowa 2D w klimacie Game Boya. Projekt do nauki: ma być banalna
 
 ## Gra
 - Widok z góry, ruch strzałkami/WASD.
+- Świat to biuro korporacyjne: open space z cubicle'ami, gabinety, sala konferencyjna, kuchnia i toalety. Przeszkodą jest wszystko poza wykładziną i drzwiami.
 - Walka w czasie rzeczywistym na tej samej mapie: gracz ma kij golfowy, wrogowie idą na gracza, obie strony mają HP.
 - Własna postać i świat, bez nazw i postaci z Zeldy/Pokémon.
 
