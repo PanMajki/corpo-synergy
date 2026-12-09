@@ -98,33 +98,101 @@ function drawTile(ch, x, y) {
 }
 
 // ===== GRACZ =====
-// Sprite 16x16: cyfry to indeksy palety, kropka = przezroczyste
-const PLAYER_SPRITE = [
+// Sprite 16x16: cyfry to indeksy palety, kropka = przezroczyste.
+// Każdą klatkę składamy z górnej części (13 wierszy: głowa + tułów) i nóg (3 wiersze).
+
+// Chłopak w cardiganie i okularach, proporcje "chibi": duża głowa, mały tułów.
+// Kolory: 0 kontur i okulary, 1 włosy i spodnie, 2 cardigan, 3 skóra i koszulka.
+
+// Górna część ciała dla każdego kierunku
+const BODY_DOWN = [
   '.....000000.....',
-  '....01111110....',
-  '...0111111110...',
-  '...0122222210...',
-  '...0120220210...',
-  '...0122222210...',
-  '....01222210....',
-  '.....000000.....',
-  '....01111110....',
-  '...0211111120...',
-  '...0211111120...',
   '...0011111100...',
-  '....01111110....',
-  '....01100110....',
-  '....01100110....',
-  '...000....000...',
+  '..011211111110..',
+  '.01121111113110.',
+  '.01111133333110.',
+  '.01300033000310.', // okulary
+  '.01030300303010.',
+  '.01300033000310.',
+  '.01033333333010.',
+  '...0000000000...',
+  '..022033330220..', // cardigan rozpięty na koszulce
+  '.03022033022030.', // dłonie
+  '..000222222000..',
+];
+const BODY_UP = [ // widok z tyłu: same włosy, bez twarzy
+  '.....000000.....',
+  '...0011111100...',
+  '..011211111110..',
+  '.01121111111110.',
+  '.01111111111110.',
+  '.01111111211110.',
+  '.01111112111110.',
+  '.01101111110110.', // końcówki włosów
+  '.01001101101010.',
+  '...0000000000...',
+  '..022222222220..',
+  '.03022222222030.',
+  '..000222222000..',
+];
+const BODY_SIDE = [ // patrzy w prawo (w lewo = lustrzane odbicie)
+  '.....000000.....',
+  '...0011111100...',
+  '..011211111110..',
+  '.01121111111110.',
+  '.0111111133330..',
+  '.0111111300030..', // okulary z zausznikiem
+  '.0111100030300..',
+  '.0111111300030..',
+  '.01010113333330.',
+  '...0000000000...',
+  '....02222230....',
+  '....02002220....', // ręka
+  '....02332220....',
 ];
 
-function drawSprite(sprite, x, y) {
+// Nogi: [spoczynek, krok A, krok B]
+const LEGS_FRONT = [ // dla widoku z przodu i z tyłu
+  ['...0111111110...',
+   '...0110..0110...',
+   '...000....000...'],
+  ['...0111111110...', // uniesiona lewa noga
+   '...000...0110...',
+   '..........000...'],
+  ['...0111111110...', // uniesiona prawa noga
+   '...0110...000...',
+   '...000..........'],
+];
+const LEGS_SIDE = [
+  ['.....011110.....',
+   '.....011110.....',
+   '.....0000000....'],
+  ['.....011110.....', // krok: nogi rozstawione
+   '....0110.0110...',
+   '....000...000...'],
+  ['.....011110.....', // nogi złączone
+   '......0110......',
+   '......00000.....'],
+];
+
+// Gotowe klatki: SPRITES[kierunek][klatka]; klatka 0 = spoczynek, 1 i 2 = chód
+function makeFrames(body, legs) { return legs.map(l => body.concat(l)); }
+const SPRITES = {
+  down:  makeFrames(BODY_DOWN, LEGS_FRONT),
+  up:    makeFrames(BODY_UP,   LEGS_FRONT),
+  right: makeFrames(BODY_SIDE, LEGS_SIDE),
+  left:  makeFrames(BODY_SIDE, LEGS_SIDE), // rysowane z odbiciem (flip)
+};
+
+// flip = true rysuje sprite odbity w poziomie
+function drawSprite(sprite, x, y, flip = false) {
   for (let r = 0; r < sprite.length; r++) {
     for (let c = 0; c < sprite[r].length; c++) {
       const p = sprite[r][c];
       if (p === '.') continue;
       ctx.fillStyle = PAL[p];
-      ctx.fillRect(x + c, y + r, 1, 1);
+      const px = flip ? sprite[r].length - 1 - c : c;
+      ctx.fillRect(x + px, y + r, 1, 1);
     }
   }
 }
@@ -133,6 +201,8 @@ const player = {
   x: 2 * TILE, // pozycja w pikselach (lewy górny róg sprite'a)
   y: 2 * TILE,
   speed: 80,   // piksele na sekundę
+  dir: 'down', // ostatni kierunek ruchu
+  walkTime: 0, // ile sekund trwa chód (do animacji); 0 = stoi
 };
 
 // Hitbox gracza jest mniejszy niż sprite, żeby łatwiej mieścił się w przejściach
@@ -155,19 +225,44 @@ function isBlocked(x, y) {
 
 // ===== STEROWANIE =====
 const keys = {};
+const KEY_DIR = { arrowleft: 'left', a: 'left', arrowright: 'right', d: 'right',
+                  arrowup: 'up', w: 'up', arrowdown: 'down', s: 'down' };
+const DIR_VEC = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
+const dirOrder = []; // kierunki w kolejności wciskania; ostatni = najnowszy
+
 window.addEventListener('keydown', e => {
-  keys[e.key.toLowerCase()] = true;
+  const k = e.key.toLowerCase();
+  keys[k] = true;
+  const d = KEY_DIR[k];
+  if (d) { // przesuń kierunek na koniec listy
+    const i = dirOrder.indexOf(d);
+    if (i >= 0) dirOrder.splice(i, 1);
+    dirOrder.push(d);
+  }
   if (e.key.startsWith('Arrow')) e.preventDefault(); // strzałki nie przewijają strony
 });
 window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
 
+// Czy jakikolwiek klawisz danego kierunku jest wciśnięty
+function isHeld(dir) {
+  return Object.keys(KEY_DIR).some(k => KEY_DIR[k] === dir && keys[k]);
+}
+
 function update(dt) {
-  let dx = 0, dy = 0;
-  if (keys['arrowleft']  || keys['a']) dx -= 1;
-  if (keys['arrowright'] || keys['d']) dx += 1;
-  if (keys['arrowup']    || keys['w']) dy -= 1;
-  if (keys['arrowdown']  || keys['s']) dy += 1;
-  if (dx && dy) { dx *= Math.SQRT1_2; dy *= Math.SQRT1_2; } // po skosie nie szybciej
+  // Ruch tylko w 4 kierunkach: wygrywa najpóźniej wciśnięty klawisz, który wciąż jest trzymany
+  let move = null;
+  for (let i = dirOrder.length - 1; i >= 0; i--) {
+    if (isHeld(dirOrder[i])) { move = dirOrder[i]; break; }
+  }
+  const [dx, dy] = move ? DIR_VEC[move] : [0, 0];
+
+  // Kierunek i animacja
+  if (move) {
+    player.dir = move;
+    player.walkTime += dt;
+  } else {
+    player.walkTime = 0; // stoi: klatka spoczynkowa w ostatnim kierunku
+  }
 
   // Ruch osobno w poziomie i w pionie: dzięki temu gracz "ślizga się" wzdłuż ścian
   const nx = player.x + dx * player.speed * dt;
@@ -194,7 +289,10 @@ function render() {
     }
   }
 
-  drawSprite(PLAYER_SPRITE, Math.round(player.x) - camX, Math.round(player.y) - camY);
+  // Klatka: 0 gdy stoi; w ruchu co 0.15 s na zmianę 1 i 2
+  const frame = player.walkTime > 0 ? 1 + Math.floor(player.walkTime / 0.15) % 2 : 0;
+  const sprite = SPRITES[player.dir][frame];
+  drawSprite(sprite, Math.round(player.x) - camX, Math.round(player.y) - camY, player.dir === 'left');
 }
 
 // ===== PĘTLA GRY =====
