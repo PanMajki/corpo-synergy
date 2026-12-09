@@ -244,6 +244,7 @@ window.addEventListener('keydown', e => {
     dirOrder.push(d);
   }
   if (k === ' ' && !e.repeat) startSwing(); // trzymanie spacji nie powtarza ciosu
+  if (k === 'enter' && player.hp === 0) restart();
   if (e.key.startsWith('Arrow') || k === ' ') e.preventDefault(); // nie przewijaj strony
 });
 window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
@@ -254,6 +255,8 @@ function isHeld(dir) {
 }
 
 function update(dt) {
+  if (player.hp === 0) return; // Game Over: świat stoi do wciśnięcia Enter
+
   // Ruch tylko w 4 kierunkach: wygrywa najpóźniej wciśnięty klawisz, który wciąż jest trzymany
   let move = null;
   for (let i = dirOrder.length - 1; i >= 0 && player.swing === 0; i--) { // w czasie zamachu stoi
@@ -276,6 +279,7 @@ function update(dt) {
   if (!isBlocked(player.x, ny)) player.y = ny;
 
   updateCombat(dt);
+  updateRespawns(dt);
 }
 
 // ===== WROGOWIE =====
@@ -316,13 +320,18 @@ const ENEMY_SPRITES = [
 ];
 
 // Pozycje startowe w kafelkach [kolumna, wiersz]
-const enemies = [[14, 2], [17, 7], [8, 11], [27, 13]].map(([col, row]) => ({
-  x: col * TILE,
-  y: row * TILE,
-  speed: 28,  // wolniej niż gracz, żeby dało się uciec
-  hp: 2,      // ginie po 2 trafieniach
-  hurt: 0,    // czas ogłuszenia po trafieniu (s)
-}));
+const ENEMY_START = [[14, 2], [17, 7], [8, 11], [27, 13]];
+
+function makeEnemy(col, row) {
+  return {
+    x: col * TILE,
+    y: row * TILE,
+    speed: 28,  // wolniej niż gracz, żeby dało się uciec
+    hp: 2,      // ginie po 2 trafieniach
+    hurt: 0,    // czas ogłuszenia po trafieniu (s)
+  };
+}
+const enemies = ENEMY_START.map(([col, row]) => makeEnemy(col, row));
 
 // Przesuwa postać, o ile nie wejdzie w ścianę lub wodę (osobno X i Y)
 function tryMove(obj, mx, my) {
@@ -377,7 +386,11 @@ function updateCombat(dt) {
 
   // Usuwamy pokonanych wrogów
   for (let i = enemies.length - 1; i >= 0; i--) {
-    if (enemies[i].hp <= 0) enemies.splice(i, 1);
+    if (enemies[i].hp <= 0) {
+      enemies.splice(i, 1);
+      kills += 1;
+      respawns.push(RESPAWN_TIME); // za chwilę pojawi się nowy
+    }
   }
 
   for (const e of enemies) {
@@ -390,7 +403,7 @@ function updateCombat(dt) {
 
     // Kontakt rani gracza, potem przez chwilę jest nietykalny
     if (player.invincible === 0 && overlaps(bodyBox(e), bodyBox(player))) {
-      player.hp = Math.max(0, player.hp - 1); // Game Over dopiero w kroku 3
+      player.hp = Math.max(0, player.hp - 1); // 0 = Game Over
       player.invincible = 1;
     }
   }
@@ -410,6 +423,107 @@ function drawClub(camX, camY) {
   ctx.fillRect(px(16) - 2, py(16) - 2, 5, 4);                    // główka
   ctx.fillStyle = PAL[2];
   ctx.fillRect(px(16) - 1, py(16) - 1, 3, 2);
+}
+
+// ===== RESPAWN =====
+const RESPAWN_TIME = 4;       // sekundy do pojawienia się nowego wroga
+const SPAWN_DIST = 10 * TILE; // minimalna odległość od gracza
+let kills = 0;
+let respawns = [];            // odliczania do kolejnych wrogów
+
+// Losuje wolny kafelek trawy z dala od gracza
+function spawnEnemy() {
+  const free = [];
+  for (let row = 0; row < MAP_H; row++) {
+    for (let col = 0; col < MAP_W; col++) {
+      const far = Math.hypot(col * TILE - player.x, row * TILE - player.y) >= SPAWN_DIST;
+      if (MAP[row][col] === '.' && far) free.push([col, row]);
+    }
+  }
+  const [col, row] = free[Math.floor(Math.random() * free.length)];
+  enemies.push(makeEnemy(col, row));
+}
+
+function updateRespawns(dt) {
+  respawns = respawns.map(t => t - dt);
+  respawns.filter(t => t <= 0).forEach(spawnEnemy);
+  respawns = respawns.filter(t => t > 0);
+}
+
+// ===== RESTART =====
+const PLAYER_START = { ...player }; // kopia stanu początkowego
+
+function restart() {
+  Object.assign(player, PLAYER_START, { hitThisSwing: new Set() });
+  enemies.length = 0;
+  ENEMY_START.forEach(([col, row]) => enemies.push(makeEnemy(col, row)));
+  kills = 0;
+  respawns = [];
+}
+
+// ===== INTERFEJS =====
+const HEART_FULL = [
+  '.00.00.',
+  '0110110',
+  '0111110',
+  '.01110.',
+  '..010..',
+  '...0...',
+];
+const HEART_EMPTY = [
+  '.00.00.',
+  '0330330',
+  '0333330',
+  '.03330.',
+  '..030..',
+  '...0...',
+];
+
+// Mała czcionka 3x5: każdy znak to 15 pikseli (wiersz po wierszu), 1 = zapalony
+const FONT = {
+  '0': '111101101101111', '1': '010110010010111', '2': '111001111100111',
+  '3': '111001111001111', '4': '101101111001001', '5': '111100111001111',
+  '6': '111100111101111', '7': '111001001001001', '8': '111101111101111',
+  '9': '111101111001111',
+  A: '010101111101101', E: '111100110100111', G: '011100101101011',
+  M: '101111111101101', N: '110101101101101', O: '010101101101010',
+  R: '110101110101101', T: '111010010010010', V: '101101101101010',
+  ' ': '000000000000000',
+};
+
+function drawText(text, x, y, color, scale = 1) {
+  ctx.fillStyle = color;
+  [...text].forEach((ch, i) => {
+    for (let p = 0; p < 15; p++) {
+      if (FONT[ch][p] !== '1') continue;
+      ctx.fillRect(x + (i * 4 + p % 3) * scale, y + Math.floor(p / 3) * scale, scale, scale);
+    }
+  });
+}
+
+function drawHud() {
+  // Serduszka w lewym górnym rogu
+  ctx.fillStyle = PAL[3];
+  ctx.fillRect(2, 2, PLAYER_START.hp * 8 + 3, 10);
+  for (let i = 0; i < PLAYER_START.hp; i++) {
+    drawSprite(i < player.hp ? HEART_FULL : HEART_EMPTY, 4 + i * 8, 4);
+  }
+  // Licznik zabitych w prawym górnym rogu: ikonka gluta i liczba
+  const text = String(kills);
+  const w = 20 + text.length * 8;
+  ctx.fillStyle = PAL[3];
+  ctx.fillRect(VIEW_W - w - 2, 2, w, 14);
+  drawSprite(ENEMY_SPRITES[0], VIEW_W - w - 1, -1);
+  drawText(text, VIEW_W - text.length * 8 - 2, 4, PAL[0], 2);
+}
+
+function drawGameOver() {
+  ctx.fillStyle = PAL[0];
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  // x liczone tak, żeby napis był na środku
+  drawText('GAME OVER', 58, 60, PAL[3], 4);
+  drawText(String(kills), VIEW_W / 2 - String(kills).length * 4 + 1, 100, PAL[2], 2);
+  drawText('ENTER', 109, 132, PAL[3], 2);
 }
 
 // ===== KAMERA + RYSOWANIE =====
@@ -448,6 +562,9 @@ function render() {
     drawSprite(sprite, Math.round(player.x) - camX, Math.round(player.y) - camY, player.dir === 'left');
   }
   if (player.swing > 0 && player.dir !== 'up') drawClub(camX, camY);
+
+  drawHud();
+  if (player.hp === 0) drawGameOver();
 }
 
 // ===== PĘTLA GRY =====
