@@ -1424,6 +1424,10 @@ function drawTitleScreen() {
   drawTitleWord('SYNERGIA', 28);
   drawTitleWord('BIUROWA', 66);
   drawCentered('POCZUJ DUCHA KOLABORACJI', 116, PAL[0], 2);
+  // Sterowanie, małym tekstem
+  drawCentered('WASD/STRZAŁKI - RUCH', 134, PAL[1], 1);
+  drawCentered('SPACJA - ATAK', 142, PAL[1], 1);
+  drawCentered('1/2 - ZMIANA BRONI', 150, PAL[1], 1);
   // Miga co pół sekundy
   if (Math.floor(performance.now() / 500) % 2 === 0) {
     drawCentered('PRESS ENTER TO START', 160, PAL[0], 2);
