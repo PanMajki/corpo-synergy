@@ -320,6 +320,7 @@ function update(dt) {
 
   updateCombat(dt);
   updateRespawns(dt);
+  updateCat(dt);
 }
 
 // ===== WROGOWIE =====
@@ -574,6 +575,7 @@ function restart() {
   enemies.push(makeBoss());
   kills = 0;
   respawns = [];
+  spawnCat();
 }
 
 // ===== INTERFEJS =====
@@ -698,6 +700,78 @@ function drawGameOver() {
   drawText('ENTER', 109, 132, PAL[3], 2);
 }
 
+// ===== KOT =====
+// Patrzy w prawo (w lewo = lustrzane odbicie)
+const CAT_BODY = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '.........0...0..',
+  '.........00.00..',
+  '.00......0222220',
+  '0220.....0202020', // oczy
+  '020......0222220',
+  '020..00000022200',
+  '.020022222200000',
+  '..002212212220..', // pręgi
+  '...02212212220..',
+];
+const CAT_SPRITES = [
+  CAT_BODY.concat(['...02200000220..', '...020.....020..', '...00......00...']),
+  CAT_BODY.concat(['...00220002200..', '.....020.020....', '.....00..00.....']),
+];
+const CAT_BOX = { x: 2, y: 7, w: 12, h: 9 };
+const CAT_SPEED = 25;
+const CAT_RESPAWN = 30; // sekundy do pojawienia się nowego kota
+
+let cat = null;   // na mapie jest najwyżej jeden kot (null = nie ma)
+let catTimer = 0; // ile sekund do następnego
+
+function spawnCat() {
+  // Losowy wolny kafelek, nie tuż obok gracza
+  const free = [];
+  for (let row = 0; row < MAP_H; row++) {
+    for (let col = 0; col < MAP_W; col++) {
+      const far = Math.hypot(col * TILE - player.x, row * TILE - player.y) >= 5 * TILE;
+      if (MAP[row][col] === '.' && far) free.push([col, row]);
+    }
+  }
+  const [col, row] = free[Math.floor(Math.random() * free.length)];
+  cat = { x: col * TILE, y: row * TILE, dir: 'right', flip: false, turnIn: 0 };
+}
+
+function updateCat(dt) {
+  if (!cat) {
+    catTimer -= dt;
+    if (catTimer <= 0) spawnCat();
+    return;
+  }
+
+  // Co chwilę losuje nowy kierunek
+  cat.turnIn -= dt;
+  if (cat.turnIn <= 0) {
+    const dirs = Object.keys(DIR_VEC);
+    cat.dir = dirs[Math.floor(Math.random() * dirs.length)];
+    cat.turnIn = 0.5 + Math.random() * 1.5;
+    if (cat.dir === 'left') cat.flip = true;
+    if (cat.dir === 'right') cat.flip = false;
+  }
+  const [vx, vy] = DIR_VEC[cat.dir];
+  const nx = cat.x + vx * CAT_SPEED * dt, ny = cat.y + vy * CAT_SPEED * dt;
+  if (isBlocked(nx, ny, CAT_BOX)) cat.turnIn = 0; // przeszkoda: w następnej klatce skręca
+  else { cat.x = nx; cat.y = ny; }
+
+  // Dotknięcie leczy 1 HP; przy pełnym zdrowiu kot zostaje
+  if (player.hp < PLAYER_START.hp && overlaps(bodyBox({ x: cat.x, y: cat.y, box: CAT_BOX }), bodyBox(player))) {
+    player.hp += 1;
+    cat = null;
+    catTimer = CAT_RESPAWN;
+  }
+}
+
+spawnCat();
+
 // ===== KAMERA + RYSOWANIE =====
 function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
 
@@ -719,6 +793,11 @@ function render() {
   // Klatka: 0 gdy stoi; w ruchu co 0.15 s na zmianę 1 i 2
   const frame = player.walkTime > 0 ? 1 + Math.floor(player.walkTime / 0.15) % 2 : 0;
   const sprite = SPRITES[player.dir][frame];
+
+  if (cat) {
+    const step = Math.floor(performance.now() / 200) % 2;
+    drawSprite(CAT_SPRITES[step], Math.round(cat.x) - camX, Math.round(cat.y) - camY, cat.flip);
+  }
 
   // Wrogowie (trafiony miga)
   for (const e of enemies) {
