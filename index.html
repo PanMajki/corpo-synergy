@@ -703,6 +703,7 @@ function restart() {
   donut = 'counter';
   vacationTime = 0;
   lucyTalk = 0;
+  lucyNear = false;
 }
 
 // ===== INTERFEJS =====
@@ -737,7 +738,7 @@ const FONT = {
   Z: '111001010100111', '?': '110001010000010',
   'Ę': '111100110100111010', // szósty wiersz to ogonek
   'Ą': '010101111101101001',
-  ',': '000000000010100', ':': '000010000010000', '/': '001001010100100',
+  '.': '000000000000010', ',': '000000000010100', ':': '000010000010000', '/': '001001010100100',
   B: '110101110101110', D: '110101101101110', J: '001001001101010',
   P: '110101110100100', U: '101101101101111', Y: '101101010010010',
   'Ł': '100101110100111', '-': '000000111000000', '!': '010010010000010',
@@ -1174,19 +1175,30 @@ let donut = 'counter'; // 'counter' = na blacie, 'carried' = niesiony, 'gone' = 
 let donutWait = 0;
 let vacationTime = 0;  // ile zostało nietykalności
 let lucyTalk = 0;      // jak długo widać dymek Lucynki
+let lucyText = '';     // co mówi
+let lucyNear = false;  // czy gracz już stoi obok (żeby dymek nie odnawiał się bez przerwy)
 
 function updateQuest(dt) {
   vacationTime = Math.max(0, vacationTime - dt);
   lucyTalk = Math.max(0, lucyTalk - dt);
+
+  const near = Math.hypot(player.x - LUCY_PLACE.x, player.y - LUCY_PLACE.y) <= LUCY_RANGE;
+  // Podejście bez pączka: Lucynka przegania, raz na każde podejście
+  if (near && !lucyNear && donut !== 'carried') {
+    lucyText = 'JAK PRZYNIESIESZ MI PĄCZKA, TO MOŻEMY GADAĆ. SIO!';
+    lucyTalk = 3;
+  }
+  lucyNear = near;
 
   if (donut === 'counter') {
     // Blat to przeszkoda, więc wystarczy stanąć tuż przy pączku
     const near = { x: DONUT_PLACE.x - 5, y: DONUT_PLACE.y - 5, w: TILE + 10, h: TILE + 10 };
     if (overlaps(near, bodyBox(player))) donut = 'carried';
   } else if (donut === 'carried') {
-    if (Math.hypot(player.x - LUCY_PLACE.x, player.y - LUCY_PLACE.y) <= LUCY_RANGE) {
+    if (near) {
       donut = 'gone';
       donutWait = DONUT_RESPAWN;
+      lucyText = 'NALEŻY CI SIĘ PŁATNY URLOP!';
       lucyTalk = 4;
       vacationTime = VACATION_TIME;
       // Ta sama nietykalność co po trafieniu, tylko długa: chroni przed wszystkim, a postać miga
@@ -1535,7 +1547,7 @@ function render() {
   drawPhonesTimer();
   drawVacationTimer();
   if (lucyTalk > 0) {
-    drawBubble('NALEŻY CI SIĘ PŁATNY URLOP!', LUCY_PLACE.x + 8 - camX, LUCY_PLACE.y - camY, true);
+    drawBubble(lucyText, LUCY_PLACE.x + 8 - camX, LUCY_PLACE.y - camY, true);
   }
   if (player.hp === 0) drawGameOver();
 }
