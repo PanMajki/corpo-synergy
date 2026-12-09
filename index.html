@@ -134,6 +134,13 @@ function drawTile(ch, x, y) {
     box(0, 13, 5, 2, 2); box(0, 13, 9, 2, 2);             // pokrętła
   } else if (ch === 'N') { // Lucynka z HR (stoi w miejscu, więc jest częścią mapy)
     drawSprite(LUCY_SPRITE, x, y);
+  } else if (ch === 'X') { // zamknięte drzwi z kłódką
+    box(0, 0, 0, 16, 16);
+    box(1, 1, 1, 14, 14);
+    box(0, 5, 3, 6, 2); box(0, 5, 3, 2, 5); box(0, 9, 3, 2, 5); // pałąk
+    box(3, 6, 4, 4, 1);
+    box(0, 3, 7, 10, 7); box(3, 4, 8, 8, 5);                    // korpus kłódki
+    box(0, 7, 9, 2, 3);                                         // dziurka
   } else if (ch === 'k') { // ściana kabiny
     box(0, 0, 0, 16, 16);
     box(2, 2, 1, 12, 14);
@@ -273,7 +280,7 @@ function isBlocked(x, y, box = HITBOX) {
   const bottom = Math.floor((y + box.y + box.h - 1) / TILE);
   for (let row = top; row <= bottom; row++) {
     for (let col = left; col <= right; col++) {
-      if (!WALKABLE[tileAt(col, row)]) return true;
+      if (!WALKABLE[tileAt(col, row)] || isLockedDoor(col, row)) return true;
     }
   }
   return false;
@@ -288,6 +295,16 @@ const dirOrder = []; // kierunki w kolejności wciskania; ostatni = najnowszy
 
 window.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
+  if (onTitle) { // na ekranie tytułowym działa tylko Enter
+    if (k === 'enter' && !e.repeat) onTitle = false;
+    e.preventDefault();
+    return;
+  }
+  if (won) { // plansza końcowa: Enter wraca do tytułu z nową grą
+    if (k === 'enter' && !e.repeat) { restart(); onTitle = true; }
+    e.preventDefault();
+    return;
+  }
   keys[k] = true;
   const d = KEY_DIR[k];
   if (d) { // przesuń kierunek na koniec listy
@@ -295,7 +312,9 @@ window.addEventListener('keydown', e => {
     if (i >= 0) dirOrder.splice(i, 1);
     dirOrder.push(d);
   }
-  if (k === ' ' && !e.repeat) startSwing(); // trzymanie spacji nie powtarza ciosu
+  if (k === ' ' && !e.repeat) attack(); // trzymanie spacji nie powtarza ciosu
+  if (k === '1') weapon = 'club';
+  if (k === '2' && ammo > 0) weapon = 'laptop';
   if (k === 'enter' && player.hp === 0) restart();
   if (e.key.startsWith('Arrow') || k === ' ') e.preventDefault(); // nie przewijaj strony
 });
@@ -307,6 +326,8 @@ function isHeld(dir) {
 }
 
 function update(dt) {
+  if (onTitle || won) return; // przed startem i po wygranej gra stoi
+
   if (player.hp === 0) return; // Game Over: świat stoi do wciśnięcia Enter
 
   // Ruch tylko w 4 kierunkach: wygrywa najpóźniej wciśnięty klawisz, który wciąż jest trzymany
@@ -331,8 +352,12 @@ function update(dt) {
   const ny = player.y + dy * speed * dt;
   if (!isBlocked(player.x, ny)) player.y = ny;
 
+  updateLaptops(dt);
   updateCombat(dt);
   updateRespawns(dt);
+  updateBossSpawn();
+  updateDoors(dt);
+  updateVictory();
   updateCat(dt);
   updateReports(dt);
   updateStink();
@@ -470,7 +495,52 @@ const IT_SPRITES = [IT_BODY.concat(LEGS_FRONT[1]), IT_BODY.concat(LEGS_FRONT[2])
 const IT_TEXTS = ['CAN I CLOSE THE TICKET?', 'WAITING FOR RESPONSE'];
 const IT_START = [[19, 3], [37, 19]];
 
-const ENEMY_START = [[2, 14], [37, 10], [30, 7], [4, 23]];
+// ===== VICE DYREKTORZY: to, co zostaje po bossie =====
+const VICE_BODY = [
+  '.....000000.....',
+  '....03333330....', // łysina jak u szefa
+  '...0333333330...',
+  '...0133333310...',
+  '...0330330330...',
+  '...0333333330...',
+  '....03300330....',
+  '.....000000.....',
+  '...0223003220...', // jasny garnitur w kolorze bossa
+  '..022230032220..',
+  '..020222222020..',
+  '..030222222030..',
+  '...0022222200...',
+];
+const VICE_SPRITES = [VICE_BODY.concat(LEGS_FRONT[1]), VICE_BODY.concat(LEGS_FRONT[2])];
+const VICE_TEXTS = ['JAKO VICE DYREKTOR, JA TUTAJ ZARZĄDZAM', 'TO WYMAGA ESKALACJI'];
+const BOSS_AFTER_KILLS = 30;
+let bossSpawned = false; // boss pojawia się tylko raz na grę
+
+// Boss rozpada się na 5 vice dyrektorów, lekko rozrzuconych wokół miejsca śmierci
+function splitBoss(boss) {
+  const cx = boss.x + 8, cy = boss.y + 16; // tu na pewno jest wolna podłoga
+  for (const [dx, dy] of [[0, 0], [-22, 0], [22, 0], [-12, 14], [12, -14]]) {
+    const vice = makeEnemy(0, 0);
+    const blocked = isBlocked(cx + dx, cy + dy);
+    Object.assign(vice, {
+      isVice: true,
+      x: blocked ? cx : cx + dx,
+      y: blocked ? cy : cy + dy,
+      hp: 6,       // 3 razy więcej niż zwykły wróg
+      hurt: 0.6,   // chwila na otrząśnięcie się
+    });
+    enemies.push(vice);
+    player.hitThisSwing.add(vice); // cios, który zabił bossa, ich nie rani
+  }
+}
+
+function updateBossSpawn() {
+  if (bossSpawned || kills < BOSS_AFTER_KILLS) return;
+  bossSpawned = true;
+  enemies.push(makeBoss());
+}
+
+const ENEMY_START = [[2, 14], [37, 10], [30, 18], [4, 23]];
 
 function makeEnemy(col, row, isIT = false) {
   return {
@@ -483,7 +553,7 @@ function makeEnemy(col, row, isIT = false) {
   };
 }
 const enemies = ENEMY_START.map(([col, row]) => makeEnemy(col, row))
-  .concat(IT_START.map(([col, row]) => makeEnemy(col, row, true)), makeBoss());
+  .concat(IT_START.map(([col, row]) => makeEnemy(col, row, true)));
 
 // Przesuwa postać, o ile nie wejdzie w przeszkodę (osobno X i Y)
 function tryMove(obj, mx, my) {
@@ -540,9 +610,11 @@ function updateCombat(dt) {
   // Usuwamy pokonanych wrogów
   for (let i = enemies.length - 1; i >= 0; i--) {
     if (enemies[i].hp <= 0) {
-      if (!enemies[i].isBoss) respawns.push({ t: RESPAWN_TIME, isIT: enemies[i].isIT }); // boss nie wraca
+      const dead = enemies[i];
+      if (!dead.isBoss && !dead.isVice) respawns.push({ t: RESPAWN_TIME, isIT: dead.isIT }); // szefostwo nie wraca
       enemies.splice(i, 1);
       kills += 1;
+      if (dead.isBoss) splitBoss(dead);
     }
   }
 
@@ -595,7 +667,7 @@ function spawnEnemy(isIT) {
   for (let row = 0; row < MAP_H; row++) {
     for (let col = 0; col < MAP_W; col++) {
       const far = Math.hypot(col * TILE - player.x, row * TILE - player.y) >= SPAWN_DIST;
-      if (MAP[row][col] === '.' && far) free.push([col, row]);
+      if (MAP[row][col] === '.' && far && !isLockedRoom(col, row)) free.push([col, row]);
     }
   }
   const [col, row] = free[Math.floor(Math.random() * free.length)];
@@ -616,7 +688,10 @@ function restart() {
   enemies.length = 0;
   ENEMY_START.forEach(([col, row]) => enemies.push(makeEnemy(col, row)));
   IT_START.forEach(([col, row]) => enemies.push(makeEnemy(col, row, true)));
-  enemies.push(makeBoss());
+  bossSpawned = false;
+  won = false;
+  nearDoor = null;
+  doorTalk = 0;
   kills = 0;
   respawns = [];
   spawnCat();
@@ -624,6 +699,7 @@ function restart() {
   COFFEES.forEach(c => c.wait = 0);
   phonesTime = 0;
   spawnPhones();
+  resetLaptops();
   donut = 'counter';
   vacationTime = 0;
   lucyTalk = 0;
@@ -660,6 +736,8 @@ const FONT = {
   L: '100100100100111', S: '011100010001110', W: '101101111111101',
   Z: '111001010100111', '?': '110001010000010',
   'Ę': '111100110100111010', // szósty wiersz to ogonek
+  'Ą': '010101111101101001',
+  ',': '000000000010100', ':': '000010000010000', '/': '001001010100100',
   B: '110101110101110', D: '110101101101110', J: '001001001101010',
   P: '110101110100100', U: '101101101101111', Y: '101101010010010',
   'Ł': '100101110100111', '-': '000000111000000', '!': '010010010000010',
@@ -667,7 +745,7 @@ const FONT = {
   ' ': '000000000000000',
 };
 
-const ACCENTED = { 'Ć': 'C', 'Ó': 'O', 'Ś': 'S', 'Ż': 'Z' };
+const ACCENTED = { 'Ć': 'C', 'Ó': 'O', 'Ś': 'S', 'Ż': 'Z', 'Ń': 'N' };
 
 function drawText(text, x, y, color, scale = 1) {
   ctx.fillStyle = color;
@@ -691,12 +769,12 @@ function drawHud() {
     drawSprite(i < player.hp ? HEART_FULL : HEART_EMPTY, 4 + i * 8, 4);
   }
   // Licznik zabitych w prawym górnym rogu: ikonka gluta i liczba
-  const text = String(kills);
-  const w = 20 + text.length * 8;
+  const text = bossSpawned ? String(kills) : `UDUPIENI: ${kills}/${BOSS_AFTER_KILLS}`;
+  const w = 19 + text.length * 4;
   ctx.fillStyle = PAL[3];
   ctx.fillRect(VIEW_W - w - 2, 2, w, 18);
   drawSprite(ENEMY_SPRITES[0], VIEW_W - w - 1, 3);
-  drawText(text, VIEW_W - text.length * 8 - 2, 6, PAL[0], 2);
+  drawText(text, VIEW_W - text.length * 4 - 2, 9, PAL[0]);
 }
 
 // ===== DYMKI =====
@@ -709,6 +787,16 @@ function drawBubbles(camX, camY) {
   for (const e of enemies) {
     if (e.isBoss) continue;
     const x = Math.round(e.x) - camX, y = Math.round(e.y) - camY;
+    if (e.isVice) { // mówi co kilka sekund, każdy w innym momencie
+      if (e.nextTalk === undefined) e.nextTalk = now + Math.random() * 4000;
+      if (now >= e.nextTalk) {
+        e.line = VICE_TEXTS[Math.floor(Math.random() * VICE_TEXTS.length)];
+        e.bubbleUntil = now + BUBBLE_MS;
+        e.nextTalk = now + 5000 + Math.random() * 5000;
+      }
+      if (now < e.bubbleUntil) drawBubble(e.line, x + 8, y);
+      continue;
+    }
     const gone = x + TILE <= 0 || x >= VIEW_W || y + TILE <= 0 || y >= VIEW_H;
     const inside = x + 8 >= 0 && x + 8 < VIEW_W && y + 8 >= 0 && y + 8 < VIEW_H;
     if (gone) { e.onScreen = false; e.bubbleUntil = 0; }
@@ -791,7 +879,7 @@ function spawnCat() {
   for (let row = 0; row < MAP_H; row++) {
     for (let col = 0; col < MAP_W; col++) {
       const far = Math.hypot(col * TILE - player.x, row * TILE - player.y) >= 5 * TILE;
-      if (MAP[row][col] === '.' && far) free.push([col, row]);
+      if (MAP[row][col] === '.' && far && !isLockedRoom(col, row)) free.push([col, row]);
     }
   }
   const [col, row] = free[Math.floor(Math.random() * free.length)];
@@ -1001,7 +1089,7 @@ function spawnPhones() {
   for (let row = 0; row < MAP_H; row++) {
     for (let col = 0; col < MAP_W; col++) {
       const far = Math.hypot(col * TILE - player.x, row * TILE - player.y) >= 5 * TILE;
-      if (MAP[row][col] === '.' && far) free.push([col, row]);
+      if (MAP[row][col] === '.' && far && !isLockedRoom(col, row)) free.push([col, row]);
     }
   }
   const [col, row] = free[Math.floor(Math.random() * free.length)];
@@ -1126,10 +1214,268 @@ function drawVacationTimer() {
   drawText(text, VIEW_W - text.length * 8 - 2, VIEW_H - 14, PAL[0], 2);
 }
 
+// ===== DRUGA BROŃ: LAPTOP =====
+const LAPTOP_SPRITE = [
+  '..........',
+  '.00000000.',
+  '.03333330.',
+  '.03222230.',
+  '.03222230.',
+  '.03333330.',
+  '.00000000.',
+  '0111111110',
+  '0000000000',
+  '..........',
+];
+const CLUB_ICON = [
+  '........00',
+  '.......00.',
+  '......00..',
+  '.....00...',
+  '....00....',
+  '...00.....',
+  '..00......',
+  '000000....',
+  '022220....',
+  '000000....',
+];
+// Obrót o 90 stopni; cztery kolejne obroty dają animację lotu
+function rotate(sprite) {
+  return sprite.map((_, r) => sprite.map((row, c) => sprite[sprite.length - 1 - c][r]).join(''));
+}
+const LAPTOP_FRAMES = [LAPTOP_SPRITE];
+for (let i = 1; i < 4; i++) LAPTOP_FRAMES.push(rotate(LAPTOP_FRAMES[i - 1]));
+
+const AMMO_PER_LAPTOP = 5;
+const LAPTOP_RESPAWN = 45;      // sekundy do pojawienia się zebranego laptopa
+const LAPTOP_SPEED = 150;
+const LAPTOP_RANGE = 6 * TILE;
+const LAPTOP_DAMAGE = 3;
+const THROW_COOLDOWN = 0.5;
+const LAPTOP_BOX = { x: 2, y: 2, w: 6, h: 6 };
+
+let weapon = 'club';    // 'club' = kij golfowy, 'laptop'
+let ammo = 0;
+let laptopCooldown = 0;
+let thrown = [];        // laptopy w locie
+let laptopPickups = []; // dwa miejsca na mapie: { x, y, wait }; wait > 0 = jeszcze nie ma
+
+// Przenosi laptop w losowe wolne miejsce, nie tuż obok gracza
+function placeLaptop(p) {
+  const free = [];
+  for (let row = 0; row < MAP_H; row++) {
+    for (let col = 0; col < MAP_W; col++) {
+      const far = Math.hypot(col * TILE - player.x, row * TILE - player.y) >= 5 * TILE;
+      if (MAP[row][col] === '.' && far && !isLockedRoom(col, row)) free.push([col, row]);
+    }
+  }
+  const [col, row] = free[Math.floor(Math.random() * free.length)];
+  Object.assign(p, { x: col * TILE + 3, y: row * TILE + 3, wait: 0 });
+}
+
+function resetLaptops() {
+  weapon = 'club';
+  ammo = 0;
+  laptopCooldown = 0;
+  thrown = [];
+  laptopPickups = [{}, {}];
+  laptopPickups.forEach(placeLaptop);
+}
+
+// Spacja: atak aktualną bronią
+function attack() {
+  if (weapon === 'club') { startSwing(); return; }
+  if (laptopCooldown > 0 || player.hp === 0) return;
+  const [vx, vy] = DIR_VEC[player.dir];
+  thrown.push({ x: player.x + 3, y: player.y + 5, vx, vy, flown: 0 });
+  laptopCooldown = THROW_COOLDOWN;
+  ammo -= 1;
+  if (ammo === 0) weapon = 'club'; // skończyła się amunicja
+}
+
+function updateLaptops(dt) {
+  laptopCooldown = Math.max(0, laptopCooldown - dt);
+
+  // Zbieranie i odradzanie
+  for (const p of laptopPickups) {
+    if (p.wait > 0) {
+      p.wait -= dt;
+      if (p.wait <= 0) placeLaptop(p);
+    } else if (overlaps({ x: p.x, y: p.y, w: 10, h: 10 }, bodyBox(player))) {
+      ammo += AMMO_PER_LAPTOP;
+      p.wait = LAPTOP_RESPAWN;
+    }
+  }
+
+  // Lot: znika po trafieniu wroga, przeszkody albo po przeleceniu zasięgu
+  thrown = thrown.filter(t => {
+    const step = LAPTOP_SPEED * dt;
+    t.x += t.vx * step;
+    t.y += t.vy * step;
+    t.flown += step;
+    const box = bodyBox({ x: t.x, y: t.y, box: LAPTOP_BOX });
+    const hit = enemies.find(e => e.hp > 0 && overlaps(box, bodyBox(e)));
+    if (hit) {
+      hit.hp -= LAPTOP_DAMAGE;
+      hit.hurt = 0.3;
+      return false;
+    }
+    return t.flown < LAPTOP_RANGE && !isBlocked(t.x, t.y, LAPTOP_BOX);
+  });
+}
+
+function drawLaptops(camX, camY) {
+  for (const p of laptopPickups) {
+    if (p.wait <= 0) drawSprite(LAPTOP_SPRITE, p.x - camX, p.y - camY);
+  }
+  for (const t of thrown) {
+    const frame = LAPTOP_FRAMES[Math.floor(t.flown / 8) % 4];
+    drawSprite(frame, Math.round(t.x) - camX, Math.round(t.y) - camY);
+  }
+}
+
+// Pod serduszkami: ikonka aktualnej broni i liczba laptopów
+function drawWeaponHud() {
+  const text = String(ammo);
+  ctx.fillStyle = PAL[3];
+  ctx.fillRect(2, 14, 17 + text.length * 8, 14);
+  drawSprite(weapon === 'club' ? CLUB_ICON : LAPTOP_SPRITE, 4, 16);
+  drawText(text, 18, 16, PAL[0], 2);
+}
+
+resetLaptops();
+
+// ===== EKRAN TYTUŁOWY =====
+let onTitle = true; // dopóki true, gra stoi
+
+// Duże litery 5x7 na tytuł i planszę końcową (# = klocek)
+const TITLE_FONT = {
+  P: ['####.', '#...#', '#...#', '####.', '#....', '#....', '#....'],
+  Z: ['#####', '....#', '...#.', '..#..', '.#...', '#....', '#####'],
+  'Ł': ['#....', '#....', '#.#..', '##...', '#....', '#....', '#####'],
+  D: ['####.', '#...#', '#...#', '#...#', '#...#', '#...#', '####.'],
+  K: ['#...#', '#..#.', '#.#..', '##...', '#.#..', '#..#.', '#...#'],
+  '!': ['..#..', '..#..', '..#..', '..#..', '..#..', '.....', '..#..'],
+  S: ['.####', '#....', '#....', '.###.', '....#', '....#', '####.'],
+  Y: ['#...#', '#...#', '.#.#.', '..#..', '..#..', '..#..', '..#..'],
+  N: ['#...#', '##..#', '##..#', '#.#.#', '#..##', '#..##', '#...#'],
+  E: ['#####', '#....', '#....', '####.', '#....', '#....', '#####'],
+  R: ['####.', '#...#', '#...#', '####.', '#.#..', '#..#.', '#...#'],
+  G: ['.###.', '#...#', '#....', '#.###', '#...#', '#...#', '.###.'],
+  I: ['#####', '..#..', '..#..', '..#..', '..#..', '..#..', '#####'],
+  A: ['.###.', '#...#', '#...#', '#####', '#...#', '#...#', '#...#'],
+  B: ['####.', '#...#', '#...#', '####.', '#...#', '#...#', '####.'],
+  U: ['#...#', '#...#', '#...#', '#...#', '#...#', '#...#', '.###.'],
+  O: ['.###.', '#...#', '#...#', '#...#', '#...#', '#...#', '.###.'],
+  W: ['#...#', '#...#', '#...#', '#.#.#', '#.#.#', '##.##', '#...#'],
+};
+
+// Wyśrodkowane słowo z dużych liter, przesunięte o (dx, dy)
+function drawBigWord(word, y, color, dx, dy, size) { // size = bok klocka w pikselach
+  const x = Math.floor((VIEW_W - (word.length * 6 - 1) * size) / 2);
+  ctx.fillStyle = color;
+  [...word].forEach((ch, i) => {
+    if (ACCENTED[ch]) { // kreska lub kropka nad literą
+      const col = ch === 'Ż' ? 2 : 3;
+      ctx.fillRect(x + (i * 6 + col) * size + dx, y - 2 * size + dy, size, size);
+      ch = ACCENTED[ch];
+    }
+    TITLE_FONT[ch].forEach((line, row) => {
+      [...line].forEach((p, col) => {
+        if (p === '#') ctx.fillRect(x + (i * 6 + col) * size + dx, y + row * size + dy, size, size);
+      });
+    });
+  });
+}
+
+function drawTitleWord(word, y, size = 4) {
+  drawBigWord(word, y, PAL[2], size, size, size); // cień
+  // Obwódka: to samo słowo przesunięte o 1 px w każdą stronę
+  for (const ox of [-1, 0, 1]) {
+    for (const oy of [-1, 0, 1]) drawBigWord(word, y, PAL[0], ox, oy, size);
+  }
+  drawBigWord(word, y, PAL[1], 0, 0, size);
+}
+
+function drawCentered(text, y, color, scale) {
+  const width = (text.length * 4 - 1) * scale;
+  drawText(text, Math.floor((VIEW_W - width) / 2), y, color, scale);
+}
+
+function drawTitleScreen() {
+  // Tło z ramką
+  ctx.fillStyle = PAL[0];
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  ctx.fillStyle = PAL[3];
+  ctx.fillRect(4, 4, VIEW_W - 8, VIEW_H - 8);
+
+  drawTitleWord('SYNERGIA', 28);
+  drawTitleWord('BIUROWA', 66);
+  drawCentered('POCZUJ DUCHA KOLABORACJI', 116, PAL[0], 2);
+  // Miga co pół sekundy
+  if (Math.floor(performance.now() / 500) % 2 === 0) {
+    drawCentered('PRESS ENTER TO START', 160, PAL[0], 2);
+  }
+}
+
+// ===== ZAMKNIĘTA SALA KONFERENCYJNA =====
+// Sala jest zamknięta, dopóki nie pojawi się boss (po 30 zabitych)
+function isLockedRoom(col, row) {
+  return !bossSpawned && col >= 22 && row >= 1 && row < 9;
+}
+// Oba wejścia do sali to kafelki '+' w wierszu 9, na prawo od kolumny 21
+function isLockedDoor(col, row) {
+  return !bossSpawned && row === 9 && col >= 22 && tileAt(col, row) === '+';
+}
+
+const LOCKED_TEXT = 'UDUP 30 ZASRAŃCÓW, ŻEBY TU WEJŚĆ';
+// Środki obu wejść (w pikselach)
+const MEETING_DOORS = [{ x: 25 * TILE, y: 9.5 * TILE }, { x: 36 * TILE, y: 9.5 * TILE }];
+let nearDoor = null; // drzwi, przy których stoi gracz
+let doorTalk = 0;    // jak długo jeszcze widać dymek
+
+// Dymek wyskakuje raz przy każdym podejściu
+function updateDoors(dt) {
+  doorTalk = Math.max(0, doorTalk - dt);
+  const door = bossSpawned ? null :
+    MEETING_DOORS.find(d => Math.hypot(player.x + 8 - d.x, player.y + 10 - d.y) <= 28) || null;
+  if (door && door !== nearDoor) doorTalk = 2;
+  if (door) nearDoor = door;
+  else { nearDoor = null; doorTalk = 0; }
+}
+
+function drawDoorBubble(camX, camY) {
+  if (doorTalk > 0) drawBubble(LOCKED_TEXT, nearDoor.x - camX, nearDoor.y - 8 - camY, true);
+}
+
+// ===== FINAŁ =====
+let won = false; // true = plansza końcowa, gra stoi
+
+// Wygrana: boss się pojawił i nie został ani on, ani żaden vice dyrektor
+function updateVictory() {
+  if (bossSpawned && player.hp > 0 && !enemies.some(e => e.isBoss || e.isVice)) won = true;
+}
+
+function drawVictoryScreen() {
+  ctx.fillStyle = PAL[0];
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  ctx.fillStyle = PAL[3];
+  ctx.fillRect(4, 4, VIEW_W - 8, VIEW_H - 8);
+
+  drawTitleWord('PRZEŻYŁEŚ', 52, 3); // mniejsze klocki, żeby drugie słowo się zmieściło
+  drawTitleWord('PONIEDZIAŁEK!', 88, 3);
+  if (Math.floor(performance.now() / 500) % 2 === 0) {
+    drawCentered('PRESS ENTER', 150, PAL[0], 2);
+  }
+}
+
 // ===== KAMERA + RYSOWANIE =====
 function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
 
 function render() {
+  if (onTitle) { drawTitleScreen(); return; }
+  if (won) { drawVictoryScreen(); return; }
+
   // Kamera centruje gracza, ale nie wychodzi poza krawędzie mapy
   const camX = Math.round(clamp(player.x + TILE / 2 - VIEW_W / 2, 0, MAP_W * TILE - VIEW_W));
   const camY = Math.round(clamp(player.y + TILE / 2 - VIEW_H / 2, 0, MAP_H * TILE - VIEW_H));
@@ -1140,7 +1486,8 @@ function render() {
   for (let row = startRow; row <= startRow + VIEW_H / TILE; row++) {
     for (let col = startCol; col <= startCol + VIEW_W / TILE; col++) {
       if (row >= MAP_H || col >= MAP_W) continue;
-      drawTile(MAP[row][col], col * TILE - camX, row * TILE - camY);
+      const ch = isLockedDoor(col, row) ? 'X' : MAP[row][col];
+      drawTile(ch, col * TILE - camX, row * TILE - camY);
     }
   }
 
@@ -1151,6 +1498,7 @@ function render() {
   drawStink(camX, camY);
   drawCoffee(camX, camY);
   drawPhonesItem(camX, camY);
+  drawLaptops(camX, camY);
 
   if (cat) {
     const step = Math.floor(performance.now() / 200) % 2;
@@ -1161,7 +1509,7 @@ function render() {
   for (const e of enemies) {
     if (e.hurt > 0 && Math.floor(e.hurt * 20) % 2) continue;
     const step = e.hurt > 0 ? 0 : Math.floor(performance.now() / 150) % 2;
-    const frames = e.isBoss ? BOSS_SPRITES : e.isIT ? IT_SPRITES : ENEMY_SPRITES;
+    const frames = e.isBoss ? BOSS_SPRITES : e.isVice ? VICE_SPRITES : e.isIT ? IT_SPRITES : ENEMY_SPRITES;
     drawSprite(frames[step], Math.round(e.x) - camX, Math.round(e.y) - camY);
   }
 
@@ -1181,7 +1529,9 @@ function render() {
 
   drawQuest(camX, camY);
   drawBubbles(camX, camY);
+  drawDoorBubble(camX, camY);
   drawHud();
+  drawWeaponHud();
   drawPhonesTimer();
   drawVacationTimer();
   if (lucyTalk > 0) {
