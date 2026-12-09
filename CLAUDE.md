@@ -14,7 +14,7 @@ Prosta gra przygodowa 2D w klimacie Game Boya. Projekt do nauki: ma być banalna
 
 ## Gra
 - Widok z góry, ruch strzałkami/WASD.
-- Walka w czasie rzeczywistym na tej samej mapie: gracz ma miecz, wrogowie idą na gracza, obie strony mają HP.
+- Walka w czasie rzeczywistym na tej samej mapie: gracz ma kij golfowy, wrogowie idą na gracza, obie strony mają HP.
 - Własna postać i świat, bez nazw i postaci z Zeldy/Pokémon.
 
 ## Zasady pracy
@@ -26,6 +26,6 @@ Prosta gra przygodowa 2D w klimacie Game Boya. Projekt do nauki: ma być banalna
 
 ## Plan
 1. Mapa + chodzenie + kolizje.
-2. Miecz + wrogowie + obrażenia.
+2. Kij golfowy + wrogowie + obrażenia.
 3. Serduszka HP, Game Over, respawn wrogów, licznik zabitych.
 Dalsze rzeczy tylko na wyraźną prośbę.

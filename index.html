@@ -203,6 +203,10 @@ const player = {
   speed: 80,   // piksele na sekundę
   dir: 'down', // ostatni kierunek ruchu
   walkTime: 0, // ile sekund trwa chód (do animacji); 0 = stoi
+  hp: 6,
+  swing: 0,      // ile sekund zostało do końca zamachu; 0 = nie atakuje
+  invincible: 0, // chwila nietykalności po otrzymaniu obrażeń (s)
+  hitThisSwing: new Set(),
 };
 
 // Hitbox gracza jest mniejszy niż sprite, żeby łatwiej mieścił się w przejściach
@@ -239,7 +243,8 @@ window.addEventListener('keydown', e => {
     if (i >= 0) dirOrder.splice(i, 1);
     dirOrder.push(d);
   }
-  if (e.key.startsWith('Arrow')) e.preventDefault(); // strzałki nie przewijają strony
+  if (k === ' ' && !e.repeat) startSwing(); // trzymanie spacji nie powtarza ciosu
+  if (e.key.startsWith('Arrow') || k === ' ') e.preventDefault(); // nie przewijaj strony
 });
 window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
 
@@ -251,7 +256,7 @@ function isHeld(dir) {
 function update(dt) {
   // Ruch tylko w 4 kierunkach: wygrywa najpóźniej wciśnięty klawisz, który wciąż jest trzymany
   let move = null;
-  for (let i = dirOrder.length - 1; i >= 0; i--) {
+  for (let i = dirOrder.length - 1; i >= 0 && player.swing === 0; i--) { // w czasie zamachu stoi
     if (isHeld(dirOrder[i])) { move = dirOrder[i]; break; }
   }
   const [dx, dy] = move ? DIR_VEC[move] : [0, 0];
@@ -269,6 +274,142 @@ function update(dt) {
   if (!isBlocked(nx, player.y)) player.x = nx;
   const ny = player.y + dy * player.speed * dt;
   if (!isBlocked(player.x, ny)) player.y = ny;
+
+  updateCombat(dt);
+}
+
+// ===== WROGOWIE =====
+// Glut: dwie klatki "podskakiwania"
+const ENEMY_SPRITES = [
+  ['................',
+   '................',
+   '................',
+   '................',
+   '......0000......',
+   '....00111100....',
+   '...0112111110...',
+   '..011211111110..',
+   '..011111111110..',
+   '.01133111133110.',
+   '.01130111103110.',
+   '.01111111111110.',
+   '.01111000011110.',
+   '.01111111111110.',
+   '..011111111110..',
+   '...0000000000...'],
+  ['................',
+   '................',
+   '................',
+   '................',
+   '................',
+   '................',
+   '.....000000.....',
+   '...0011111100...',
+   '..011211111110..',
+   '.01121111111110.',
+   '.01133111133110.',
+   '0111301111031110',
+   '0111111111111110',
+   '0111110000111110',
+   '.01111111111110.',
+   '..000000000000..'],
+];
+
+// Pozycje startowe w kafelkach [kolumna, wiersz]
+const enemies = [[14, 2], [17, 7], [8, 11], [27, 13]].map(([col, row]) => ({
+  x: col * TILE,
+  y: row * TILE,
+  speed: 28,  // wolniej niż gracz, żeby dało się uciec
+  hp: 2,      // ginie po 2 trafieniach
+  hurt: 0,    // czas ogłuszenia po trafieniu (s)
+}));
+
+// Przesuwa postać, o ile nie wejdzie w ścianę lub wodę (osobno X i Y)
+function tryMove(obj, mx, my) {
+  if (!isBlocked(obj.x + mx, obj.y)) obj.x += mx;
+  if (!isBlocked(obj.x, obj.y + my)) obj.y += my;
+}
+
+// ===== WALKA =====
+const SWING_TIME = 0.25; // długość zamachu w sekundach
+
+// Czy dwa prostokąty na siebie nachodzą
+function overlaps(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+// Prostokąt ciała postaci (gracza lub wroga)
+function bodyBox(obj) {
+  return { x: obj.x + HITBOX.x, y: obj.y + HITBOX.y, w: HITBOX.w, h: HITBOX.h };
+}
+
+// Obszar rażony kijem: przed graczem, w stronę, w którą patrzy
+function clubBox() {
+  const cx = player.x + 8, cy = player.y + 10;
+  if (player.dir === 'left')  return { x: cx - 22, y: cy - 10, w: 22, h: 20 };
+  if (player.dir === 'right') return { x: cx,      y: cy - 10, w: 22, h: 20 };
+  if (player.dir === 'up')    return { x: cx - 10, y: cy - 22, w: 20, h: 22 };
+  return                             { x: cx - 10, y: cy,      w: 20, h: 22 };
+}
+
+function startSwing() {
+  if (player.swing > 0) return; // poprzedni zamach jeszcze trwa
+  player.swing = SWING_TIME;
+  player.hitThisSwing = new Set(); // każdy wróg obrywa raz na zamach
+}
+
+function updateCombat(dt) {
+  player.invincible = Math.max(0, player.invincible - dt);
+
+  // Trafienia kijem
+  if (player.swing > 0) {
+    for (const e of enemies) {
+      if (player.hitThisSwing.has(e) || !overlaps(clubBox(), bodyBox(e))) continue;
+      player.hitThisSwing.add(e);
+      e.hp -= 1;
+      e.hurt = 0.3;
+      // Odrzut: kilka małych kroków, żeby nie przeskoczyć przez ścianę
+      const [kx, ky] = DIR_VEC[player.dir];
+      for (let i = 0; i < 8; i++) tryMove(e, kx * 2, ky * 2);
+    }
+    player.swing = Math.max(0, player.swing - dt);
+  }
+
+  // Usuwamy pokonanych wrogów
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    if (enemies[i].hp <= 0) enemies.splice(i, 1);
+  }
+
+  for (const e of enemies) {
+    if (e.hurt > 0) { e.hurt = Math.max(0, e.hurt - dt); continue; } // ogłuszony stoi
+
+    // Wróg idzie prosto w stronę gracza
+    const dx = player.x - e.x, dy = player.y - e.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 1) tryMove(e, dx / dist * e.speed * dt, dy / dist * e.speed * dt);
+
+    // Kontakt rani gracza, potem przez chwilę jest nietykalny
+    if (player.invincible === 0 && overlaps(bodyBox(e), bodyBox(player))) {
+      player.hp = Math.max(0, player.hp - 1); // Game Over dopiero w kroku 3
+      player.invincible = 1;
+    }
+  }
+}
+
+// Kij golfowy: trzonek obraca się łukiem od -70 do +70 stopni wokół kierunku patrzenia
+function drawClub(camX, camY) {
+  const [vx, vy] = DIR_VEC[player.dir];
+  const progress = 1 - player.swing / SWING_TIME; // 0 -> 1
+  const side = player.dir === 'left' ? -1 : 1;    // w lewo zamach lustrzany
+  const angle = Math.atan2(vy, vx) + side * (progress * 2.4 - 1.2);
+  const cx = player.x + 8 - camX, cy = player.y + 10 - camY;
+  const px = d => Math.round(cx + Math.cos(angle) * d);
+  const py = d => Math.round(cy + Math.sin(angle) * d);
+  ctx.fillStyle = PAL[0];
+  for (let d = 5; d <= 15; d++) ctx.fillRect(px(d), py(d), 1, 1); // trzonek
+  ctx.fillRect(px(16) - 2, py(16) - 2, 5, 4);                    // główka
+  ctx.fillStyle = PAL[2];
+  ctx.fillRect(px(16) - 1, py(16) - 1, 3, 2);
 }
 
 // ===== KAMERA + RYSOWANIE =====
@@ -292,7 +433,21 @@ function render() {
   // Klatka: 0 gdy stoi; w ruchu co 0.15 s na zmianę 1 i 2
   const frame = player.walkTime > 0 ? 1 + Math.floor(player.walkTime / 0.15) % 2 : 0;
   const sprite = SPRITES[player.dir][frame];
-  drawSprite(sprite, Math.round(player.x) - camX, Math.round(player.y) - camY, player.dir === 'left');
+
+  // Wrogowie (trafiony miga)
+  for (const e of enemies) {
+    if (e.hurt > 0 && Math.floor(e.hurt * 20) % 2) continue;
+    const bounce = Math.floor(performance.now() / 300) % 2;
+    drawSprite(ENEMY_SPRITES[bounce], Math.round(e.x) - camX, Math.round(e.y) - camY);
+  }
+
+  // Kij za postacią, gdy patrzy w górę; w pozostałych kierunkach przed nią
+  if (player.swing > 0 && player.dir === 'up') drawClub(camX, camY);
+  // Po otrzymaniu obrażeń gracz miga
+  if (!(Math.floor(player.invincible * 10) % 2)) {
+    drawSprite(sprite, Math.round(player.x) - camX, Math.round(player.y) - camY, player.dir === 'left');
+  }
+  if (player.swing > 0 && player.dir !== 'up') drawClub(camX, camY);
 }
 
 // ===== PĘTLA GRY =====
