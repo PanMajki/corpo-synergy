@@ -321,6 +321,7 @@ function update(dt) {
   updateCombat(dt);
   updateRespawns(dt);
   updateCat(dt);
+  updateReports(dt);
 }
 
 // ===== WROGOWIE =====
@@ -391,8 +392,10 @@ const BOSS_SPRITES = [
   '...000000000....................',
   ]),
 ];
-const BOSS_HP = 10; // 5 razy więcej niż zwykły wróg
-const BOSS_TEXTS = ['MUSIMY ZOPTYMALIZOWAĆ ZESPÓŁ', 'POTRZEBUJĘ PREZENTACJĘ NA DZIŚ', 'STEERCO PYTA O STATUS'];
+const BOSS_HP = 20; // 10 razy więcej niż zwykły wróg
+const BOSS_TEXTS = ['MUSIMY ZOPTYMALIZOWAĆ ZESPÓŁ', 'POTRZEBUJĘ PREZENTACJĘ NA DZIŚ', 'STEERCO PYTA O STATUS',
+  'NIE BYŁO CIĘ NA CALLU', 'ZRÓBMY 3-DNIOWY WARSZTAT', 'MANISH PYTA O STATUS',
+  'UDAŁO CI SIĘ JUŻ ZROBIĆ RAPORT?'];
 
 function makeBoss() {
   return {
@@ -408,6 +411,7 @@ function makeBoss() {
     talkIn: 0,      // za ile sekund powie coś nowego
     text: '',
     textTime: 0,    // jak długo jeszcze widać dymek
+    throwIn: 0,     // za ile sekund może rzucić raportem
   };
 }
 
@@ -576,6 +580,7 @@ function restart() {
   kills = 0;
   respawns = [];
   spawnCat();
+  reports = [];
 }
 
 // ===== INTERFEJS =====
@@ -611,11 +616,11 @@ const FONT = {
   'Ę': '111100110100111010', // szósty wiersz to ogonek
   B: '110101110101110', D: '110101101101110', J: '001001001101010',
   P: '110101110100100', U: '101101101101111', Y: '101101010010010',
-  'Ł': '100101110100111',
+  'Ł': '100101110100111', '-': '000000111000000',
   ' ': '000000000000000',
 };
 
-const ACCENTED = { 'Ć': 'C', 'Ó': 'O', 'Ś': 'S' };
+const ACCENTED = { 'Ć': 'C', 'Ó': 'O', 'Ś': 'S', 'Ż': 'Z' };
 
 function drawText(text, x, y, color, scale = 1) {
   ctx.fillStyle = color;
@@ -772,6 +777,50 @@ function updateCat(dt) {
 
 spawnCat();
 
+// ===== RAPORTY (pociski bossa) =====
+const REPORT_SPRITE = [ // kartka papieru 8x8
+  '0000000.',
+  '03333300',
+  '03000330',
+  '03333330',
+  '03000030',
+  '03333330',
+  '03000330',
+  '00000000',
+];
+const REPORT_BOX = { x: 1, y: 1, w: 6, h: 6 };
+const REPORT_SPEED = 70;        // szybciej niż boss, wolniej niż gracz
+const THROW_EVERY = 2;          // sekundy między rzutami
+const THROW_RANGE = 7 * TILE;   // "w pobliżu"
+let reports = [];
+
+function updateReports(dt) {
+  const boss = enemies.find(e => e.isBoss);
+  if (boss) {
+    boss.throwIn = Math.max(0, boss.throwIn - dt);
+    const bx = boss.x + 16, by = boss.y + 24;       // skąd leci raport
+    const px = player.x + 8, py = player.y + 10;    // gdzie gracz jest teraz
+    const dist = Math.hypot(px - bx, py - by);
+    if (boss.throwIn === 0 && (inMeetingRoom() || dist <= THROW_RANGE)) {
+      // Kierunek ustalamy raz, w chwili rzutu: raport nie skręca za graczem
+      reports.push({ x: bx - 4, y: by - 4, vx: (px - bx) / dist * REPORT_SPEED, vy: (py - by) / dist * REPORT_SPEED });
+      boss.throwIn = THROW_EVERY;
+    }
+  }
+
+  reports = reports.filter(r => {
+    r.x += r.vx * dt;
+    r.y += r.vy * dt;
+    if (isBlocked(r.x, r.y, REPORT_BOX)) return false; // ściana lub mebel
+    if (!overlaps(bodyBox({ x: r.x, y: r.y, box: REPORT_BOX }), bodyBox(player))) return true;
+    if (player.invincible === 0) {
+      player.hp = Math.max(0, player.hp - 1);
+      player.invincible = 1;
+    }
+    return false; // trafił: znika
+  });
+}
+
 // ===== KAMERA + RYSOWANIE =====
 function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
 
@@ -814,6 +863,8 @@ function render() {
     drawSprite(sprite, Math.round(player.x) - camX, Math.round(player.y) - camY, player.dir === 'left');
   }
   if (player.swing > 0 && player.dir !== 'up') drawClub(camX, camY);
+
+  for (const r of reports) drawSprite(REPORT_SPRITE, Math.round(r.x) - camX, Math.round(r.y) - camY);
 
   drawBubbles(camX, camY);
   drawHud();
