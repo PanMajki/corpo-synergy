@@ -24,6 +24,7 @@ Prosta gra przygodowa 2D w klimacie Game Boya. Projekt do nauki: ma być banalna
 - Edytuj tylko potrzebne fragmenty, nie przepisuj całego pliku.
 - Po każdej zmianie: 1–2 zdania co zmieniłeś i jakie klawisze działają.
 - Krótkie komentarze przy kluczowych sekcjach (pętla gry, kolizje, walka), bo uczę się na tym kodzie.
+- Gra ma wersję mobilną (panel dotykowy udaje klawisze). Przy każdym nowym klawiszu podepnij go pod przycisk panelu, a przy każdym napisie z nazwą klawisza dodaj wersję mobilną.
 
 ## Plan
 1. Mapa + chodzenie + kolizje.
