@@ -56,7 +56,7 @@
     #btnA { right: 0; top: 0; }
     #btnB { left: 0; bottom: 0; }
 
-    #system { display: flex; justify-content: center; gap: 28px; }
+    #system { display: flex; justify-content: center; gap: 22px; }
     .pill { position: relative; width: 74px; height: 24px; border-radius: 12px; font-size: 12px; }
     .pill::after { content: ''; position: absolute; inset: -10px; } /* większe pole dotyku */
   }
@@ -75,6 +75,7 @@
   <div id="system">
     <div class="btn pill" id="btnSelect">SELECT</div>
     <div class="btn pill" id="btnStart">START</div>
+    <div class="btn pill" id="btnMusic">MUZYKA</div>
   </div>
 </div>
 <script>
@@ -362,13 +363,17 @@ const dirOrder = []; // kierunki w kolejności wciskania; ostatni = najnowszy
 
 window.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
+  if (k === 'm') { // muzyka: działa na każdym ekranie
+    if (!e.repeat) toggleMusic();
+    return;
+  }
   if (dialogText !== null) { // otwarte okno dialogowe: działa tylko Enter (zamyka)
     if (k === 'enter' && !e.repeat) dialogText = null;
     e.preventDefault();
     return;
   }
   if (onTitle) { // na ekranie tytułowym działa tylko Enter
-    if (k === 'enter' && !e.repeat) { onTitle = false; showDialog(INTRO_TEXT); }
+    if (k === 'enter' && !e.repeat) { onTitle = false; showDialog(INTRO_TEXT); startMusic(); }
     e.preventDefault();
     return;
   }
@@ -1759,6 +1764,131 @@ function render() {
   if (dialogText !== null) drawDialog();
 }
 
+// ===== MUZYKA: spokojna "muzyka z windy" generowana przez Web Audio =====
+const BPM = 84;              // tempo
+const BEAT = 60 / BPM;       // długość jednej ćwierćnuty w sekundach
+const MUSIC_VOLUME = 0.2;    // głośność całości (0-1)
+
+// Pętla: 8 taktów po 4 uderzenia. Nuta to litera + oktawa ('C#5'), '-' to pauza.
+// melody: [nuta, ile uderzeń] (w takcie razem 4), chord: akord w tle, bass: dwie nuty basu
+const SONG = [
+  { // Fmaj7
+    melody: [['A4', 1.5], ['C5', 0.5], ['E5', 2]],
+    chord: ['A3', 'C4', 'E4'], bass: ['F2', 'C3'] },
+  { // Em7
+    melody: [['D5', 1.5], ['B4', 0.5], ['G4', 2]],
+    chord: ['G3', 'B3', 'D4'], bass: ['E2', 'B2'] },
+  { // Dm7
+    melody: [['F4', 1], ['A4', 1], ['C5', 1.5], ['E5', 0.5]],
+    chord: ['F3', 'A3', 'C4'], bass: ['D2', 'A2'] },
+  { // G7
+    melody: [['D5', 3], ['-', 1]],
+    chord: ['F3', 'B3', 'D4'], bass: ['G2', 'D3'] },
+  { // Cmaj7
+    melody: [['E5', 1.5], ['G5', 0.5], ['B4', 2]],
+    chord: ['E3', 'G3', 'B3'], bass: ['C3', 'G2'] },
+  { // A7
+    melody: [['C#5', 1], ['E5', 1], ['G5', 1.5], ['E5', 0.5]],
+    chord: ['G3', 'C#4', 'E4'], bass: ['A2', 'E2'] },
+  { // Dm7
+    melody: [['F5', 1.5], ['E5', 0.5], ['C5', 1], ['A4', 1]],
+    chord: ['F3', 'A3', 'C4'], bass: ['D2', 'A2'] },
+  { // G7: prowadzi z powrotem na początek
+    melody: [['B4', 1], ['D5', 1], ['G4', 1], ['-', 1]],
+    chord: ['F3', 'B3', 'D4'], bass: ['G2', 'D3'] },
+];
+
+let audio = null;       // AudioContext; powstaje dopiero po starcie gry
+let master = null;      // wspólna głośność (tu działa wyciszanie)
+let thinWave = null;    // fala prostokątna z wypełnieniem 12,5%, jak w Game Boyu
+let musicMuted = false;
+let nextBar = 0;        // który takt zaplanować
+let nextBarTime = 0;    // kiedy ma zabrzmieć
+
+// 'A4' -> 440 Hz; każdy półton to mnożenie przez 2^(1/12)
+function noteFreq(name) {
+  const steps = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  const sharp = name[1] === '#' ? 1 : 0;
+  const midi = 12 * (Number(name.slice(1 + sharp)) + 1) + steps[name[0]] + sharp;
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+
+// Jedna nuta: miękkie wejście, powolne cichnięcie i wyciszenie na końcu (bez trzasków)
+function playNote(name, start, length, wave, volume) {
+  const osc = audio.createOscillator();
+  const gain = audio.createGain();
+  if (wave === 'thin') osc.setPeriodicWave(thinWave);
+  else osc.type = wave;
+  osc.frequency.value = noteFreq(name);
+  gain.gain.setValueAtTime(0, start);
+  gain.gain.linearRampToValueAtTime(volume, start + 0.04);
+  gain.gain.linearRampToValueAtTime(volume * 0.5, start + length * 0.8);
+  gain.gain.linearRampToValueAtTime(0, start + length);
+  osc.connect(gain);
+  gain.connect(master);
+  osc.start(start);
+  osc.stop(start + length);
+}
+
+function playBar(bar, start) {
+  let beat = 0;
+  for (const [note, beats] of bar.melody) {
+    if (note !== '-') playNote(note, start + beat * BEAT, beats * BEAT, 'triangle', 0.5);
+    beat += beats;
+  }
+  // Akord: długi na "raz" i krótki, kołyszący przed "cztery"
+  for (const note of bar.chord) {
+    playNote(note, start, 2 * BEAT, 'thin', 0.07);
+    playNote(note, start + 2.5 * BEAT, BEAT, 'thin', 0.05);
+  }
+  // Bas na "raz" i "trzy"
+  bar.bass.forEach((note, i) => playNote(note, start + i * 2 * BEAT, 1.6 * BEAT, 'triangle', 0.45));
+}
+
+// Co chwilę sprawdzamy, czy czas dołożyć następny takt (z pół sekundy zapasu)
+function scheduleMusic() {
+  while (nextBarTime < audio.currentTime + 0.5) {
+    playBar(SONG[nextBar], nextBarTime);
+    nextBar = (nextBar + 1) % SONG.length;
+    nextBarTime += 4 * BEAT;
+  }
+}
+
+function startMusic() {
+  if (audio) return; // już gra
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return; // przeglądarka bez dźwięku
+  audio = new AudioCtx();
+  master = audio.createGain();
+  master.gain.value = musicMuted ? 0 : MUSIC_VOLUME;
+  master.connect(audio.destination);
+  // Przepis na falę 12,5%: kolejne składowe harmoniczne
+  const real = new Float32Array(32), imag = new Float32Array(32);
+  for (let n = 1; n < 32; n++) real[n] = Math.sin(Math.PI * n * 0.125) / n;
+  thinWave = audio.createPeriodicWave(real, imag);
+  nextBarTime = audio.currentTime + 0.1;
+  scheduleMusic();
+  setInterval(scheduleMusic, 100);
+}
+
+function toggleMusic() {
+  musicMuted = !musicMuted;
+  if (master) master.gain.value = musicMuted ? 0 : MUSIC_VOLUME;
+}
+
+// Telefon pozwala włączyć dźwięk dopiero przy PUSZCZENIU palca, więc wtedy go wznawiamy
+function resumeAudio() {
+  if (audio && audio.state !== 'running' && !document.hidden) audio.resume();
+}
+window.addEventListener('pointerup', resumeAudio);
+window.addEventListener('keydown', resumeAudio);
+// Schowana karta = cisza
+document.addEventListener('visibilitychange', () => {
+  if (!audio) return;
+  if (document.hidden) audio.suspend();
+  else audio.resume();
+});
+
 // ===== STEROWANIE DOTYKOWE =====
 // Przyciski na ekranie udają klawisze, więc działa ta sama obsługa co dla klawiatury.
 // Każdy palec to osobny "pointer", dlatego można iść i atakować jednocześnie.
@@ -1792,6 +1922,7 @@ function bindButton(id, getKey) {
 bindButton('btnA', () => onTitle || won || dialogText !== null || player.hp === 0 ? 'Enter' : ' ');
 bindButton('btnB', () => null); // na razie bez akcji
 bindButton('btnStart', () => 'Enter');
+bindButton('btnMusic', () => 'm');
 bindButton('btnSelect', () => weapon === 'club' ? '2' : '1');
 
 // Krzyżak: kierunek wynika z położenia palca względem środka, więc można go przesuwać bez odrywania
