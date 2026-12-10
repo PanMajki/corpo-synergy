@@ -707,6 +707,7 @@ function restart() {
   COFFEES.forEach(c => c.wait = 0);
   phonesTime = 0;
   spawnPhones();
+  phonesExplained = false;
   resetLaptops();
   donut = 'counter';
   vacationTime = 0;
@@ -1093,6 +1094,7 @@ const PHONES_SIDE = [ // patrzy w prawo (w lewo = lustrzane odbicie)
 let phones = null;  // leżące słuchawki (najwyżej jedne; null = brak)
 let phonesTime = 0; // ile sekund efektu zostało; 0 = brak efektu
 let phonesWait = 0; // ile sekund do pojawienia się nowych
+let phonesExplained = false; // okno o słuchawkach pokazujemy raz na rozgrywkę
 
 function spawnPhones() {
   // Losowy wolny kafelek, nie tuż obok gracza
@@ -1118,6 +1120,10 @@ function updatePhones(dt) {
   } else if (overlaps({ ...phones, w: 10, h: 10 }, bodyBox(player))) {
     phones = null;
     phonesTime = PHONES_DURATION;
+    if (!phonesExplained) { // odliczanie ruszy po zamknięciu okna, bo gra stoi
+      phonesExplained = true;
+      showDialog('Masz teraz ANC! Nadal można cię wciągnąć na calla, ale przynajmniej nie słyszysz korpomowy.');
+    }
   }
 }
 
@@ -1208,8 +1214,8 @@ function updateQuest(dt) {
     if (near) {
       donut = 'gone';
       donutWait = DONUT_RESPAWN;
-      lucyText = 'NALEŻY CI SIĘ PŁATNY URLOP!';
-      lucyTalk = 4;
+      lucyTalk = 0; // chowamy ewentualny dymek
+      showDialog('Gratulacje! Masz płatny urlop. Spędzisz go w biurze, ale przez 30 sekund nikt nie może cię wciągnąć na calla!');
       vacationTime = VACATION_TIME;
       // Ta sama nietykalność co po trafieniu, tylko długa: chroni przed wszystkim, a postać miga
       player.invincible = VACATION_TIME;
