@@ -916,7 +916,7 @@ function drawGameOver() {
   // x liczone tak, żeby napis był na środku
   drawText('GAME OVER', 58, 60, PAL[3], 4);
   drawText(String(kills), VIEW_W / 2 - String(kills).length * 4 + 1, 100, PAL[2], 2);
-  drawText('ENTER', 109, 132, PAL[3], 2);
+  drawText(TOUCH ? 'START' : 'ENTER', 109, 132, PAL[3], 2);
 }
 
 // ===== KOT =====
@@ -1437,6 +1437,7 @@ resetLaptops();
 
 // ===== EKRAN TYTUŁOWY =====
 let onTitle = true; // dopóki true, gra stoi
+const TOUCH = window.matchMedia('(pointer: coarse)').matches; // telefon: widać panel dotykowy
 
 // Duże litery 5x7 na tytuł i planszę końcową (# = klocek)
 const TITLE_FONT = {
@@ -1503,12 +1504,12 @@ function drawTitleScreen() {
   drawTitleWord('BIUROWA', 66);
   drawCentered('POCZUJ DUCHA KOLABORACJI', 116, PAL[0], 2);
   // Sterowanie, małym tekstem
-  drawCentered('WASD/STRZAŁKI - RUCH', 134, PAL[1], 1);
-  drawCentered('SPACJA - ATAK', 142, PAL[1], 1);
-  drawCentered('1/2 - ZMIANA BRONI', 150, PAL[1], 1);
+  drawCentered(TOUCH ? 'KRZYŻAK - RUCH' : 'WASD/STRZAŁKI - RUCH', 134, PAL[1], 1);
+  drawCentered(TOUCH ? 'A - ATAK' : 'SPACJA - ATAK', 142, PAL[1], 1);
+  drawCentered(TOUCH ? 'SELECT - ZMIANA BRONI' : '1/2 - ZMIANA BRONI', 150, PAL[1], 1);
   // Miga co pół sekundy
   if (Math.floor(performance.now() / 500) % 2 === 0) {
-    drawCentered('PRESS ENTER TO START', 160, PAL[0], 2);
+    drawCentered(TOUCH ? 'PRESS START' : 'PRESS ENTER TO START', 160, PAL[0], 2);
   }
 }
 
@@ -1559,7 +1560,7 @@ function drawVictoryScreen() {
   drawTitleWord('PRZEŻYŁEŚ', 52, 3); // mniejsze klocki, żeby drugie słowo się zmieściło
   drawTitleWord('PONIEDZIAŁEK!', 88, 3);
   if (Math.floor(performance.now() / 500) % 2 === 0) {
-    drawCentered('PRESS ENTER', 150, PAL[0], 2);
+    drawCentered(TOUCH ? 'PRESS START' : 'PRESS ENTER', 150, PAL[0], 2);
   }
 }
 
